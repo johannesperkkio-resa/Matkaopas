@@ -19,6 +19,8 @@ button{border:0;border-radius:14px;cursor:pointer;min-height:48px;padding:0 18px
 button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
 #go{min-height:34vh;font-size:34px;font-weight:700;background:var(--acc);color:#1d1606;border-radius:24px}
 #go.on{background:var(--stop);color:#fff}
+#nearest{min-height:64px;font-size:20px;font-weight:700;background:transparent;border:2px solid var(--acc);color:var(--acc)}
+#nearest:disabled{opacity:.6}
 #status{font-size:20px;font-weight:600}
 #now{background:var(--panel);border-radius:18px;padding:16px 18px;min-height:120px}
 #now h2{margin:0 0 6px;font-size:22px;line-height:1.15}
@@ -54,6 +56,8 @@ input,select{width:100%;min-height:46px;border-radius:10px;border:1px solid var(
     <h2>Ei vielä kerrottavaa</h2>
     <p>Kun lähestyt historiallista tai kulttuurikohdetta, opas kertoo siitä ääneen.</p>
   </section>
+
+  <button id="nearest">Kerro lähin kohde</button>
 
   <div class="row">
     <button id="skip">Ohita</button>
@@ -171,6 +175,7 @@ function project(p, brg, m) {
   const lo2 = lo + Math.atan2(Math.sin(t) * Math.sin(d) * Math.cos(la), Math.cos(d) - Math.sin(la) * Math.sin(la2));
   return { lat: la2 * 180 / Math.PI, lon: lo2 * 180 / Math.PI };
 }
+const where = b => ["pohjoisessa", "koillisessa", "idässä", "kaakossa", "etelässä", "lounaassa", "lännessä", "luoteessa"][Math.round(b / 45) % 8];
 const compass = b => ["pohjoiseen", "koilliseen", "itään", "kaakkoon", "etelään", "lounaaseen", "länteen", "luoteeseen"][Math.round(b / 45) % 8];
 
 function status(t) { $("status").textContent = t; }
@@ -192,6 +197,7 @@ speechSynthesis.onvoiceschanged = loadVoices;
 
 const queue = [];
 let speaking = false;
+let manual = false;   // "Kerro lähin" toimii myös, kun matka ei ole käynnissä
 let skipN = 0;
 function sentences(text) { return text.match(/[^.!?]+[.!?]*\s*/g) || [text]; }
 function say(text) {
@@ -200,7 +206,7 @@ function say(text) {
     const mine = skipN;
     let i = 0;
     const next = () => {
-      if (i >= parts.length || !running || mine !== skipN) return resolve();
+      if (i >= parts.length || !(running || manual) || mine !== skipN) return resolve();
       const u = new SpeechSynthesisUtterance(parts[i++].trim());
       u.lang = "fi-FI";
       u.rate = +$("rate").value;
@@ -220,13 +226,16 @@ function say(text) {
 async function pump() {
   if (speaking) return;
   speaking = true;
-  while (queue.length && running) {
+  while (queue.length && (running || manual)) {
     const item = queue.shift();
-    if (item.poi) show(item.poi);
+    const mine = skipN;
     const text = await Promise.resolve(item.text).catch(() => "");
+    if (mine !== skipN) continue;   // ohitettu tai keskeytetty sillä aikaa
+    if (item.poi) show(item.poi);
     if (text) await say(text);
   }
   speaking = false;
+  manual = false;
 }
 function enqueue(text, poi) { queue.push({ text, poi }); pump(); }
 
@@ -561,12 +570,12 @@ async function riverTexts(list) {
   }
 }
 
-async function fetchArea(here) {
+async function fetchArea(here, centerOverride) {
   if (fetching) return;
   fetching = true;
   lastFetchAt = { lat: here.lat, lon: here.lon };
   const moving = here.heading != null && here.speed > 4;
-  const center = moving ? project(here, here.heading, 10000) : here;
+  const center = centerOverride || (moving ? project(here, here.heading, 10000) : here);
   const known = pois.filter(p => dist(p, center) < 40000).map(p => p.nimi);
   if ($("topic").value !== "historia") fetchNature(center);
 
@@ -749,6 +758,7 @@ $("go").addEventListener("click", () => {
 
 function stop() {
   running = false;
+  manual = false;
   queue.length = 0;
   speechSynthesis.cancel();
   if (watchId !== null) navigator.geolocation.clearWatch(watchId);
@@ -760,6 +770,66 @@ function stop() {
   $("go").classList.remove("on");
   status("Matka pysäytetty.");
 }
+
+// ---------- Kerro lähin kohde ----------
+function currentPos() {
+  if (pos) return Promise.resolve(pos);
+  const sim = $("sim").value;
+  if (sim) { const [lat, lon] = ROUTES[sim][0]; return Promise.resolve({ lat, lon, heading: null, speed: 0 }); }
+  return new Promise((ok, no) => navigator.geolocation.getCurrentPosition(
+    g => ok({ lat: g.coords.latitude, lon: g.coords.longitude, heading: null, speed: 0 }),
+    e => no(new Error(e.code === 1 ? "Sijaintilupa evättiin. Salli sijainti selaimen asetuksista." : "Sijaintia ei saada.")),
+    { enableHighAccuracy: true, timeout: 20000, maximumAge: 30000 }));
+}
+function candidates(p) {
+  const list = pois.filter(x => topicOk(x.tyyppi)).map(x => ({ x, d: dist(p, x) }));
+  if ($("topic").value !== "historia") for (const r of rivers.values()) list.push({ x: r, d: riverDist(p, r) });
+  return list.sort((a, b) => a.x.told - b.x.told || a.d - b.d);
+}
+const until = async (cond, ms) => { const end = Date.now() + ms; while (!cond() && Date.now() < end) await new Promise(r => setTimeout(r, 300)); };
+
+$("nearest").addEventListener("click", async () => {
+  const btn = $("nearest");
+  if (btn.disabled) return;
+  // keskeytä meneillään oleva puhe ja jono
+  manual = true;
+  queue.length = 0;
+  skipN++;
+  speechSynthesis.cancel();
+  btn.disabled = true;
+  btn.textContent = "Haetaan lähintä kohdetta…";
+  err("");
+  try {
+    const p = await currentPos();
+    if (!pos) pos = p;
+    let best = candidates(p).find(o => !o.x.told);
+    if (!best || best.d > 15000) {
+      // haetaan kohteet nykyisen sijainnin ympäriltä
+      if ($("src").value === "claude") getClient();
+      await until(() => !fetching, 60000);
+      await Promise.all([fetchArea(p, p), $("topic").value !== "historia" ? fetchNature(p) : null]);
+      await until(() => !riversBusy, 30000);
+      best = candidates(p).find(o => !o.x.told) || candidates(p)[0];
+    }
+    if (!best) { enqueue("Lähistöltä ei löytynyt kohteita. Kokeile hetken päästä uudelleen."); return; }
+    const { x, d } = best;
+    x.told = true;
+    savePois();
+    const dir = p.heading != null ? side(p, x).toLowerCase() : where(bearing(p, x.joki ? x.lines[0][0] : x));
+    const head = x.joki && d < 400
+      ? `Tässä virtaa ${x.nimi}. `
+      : `Lähin kohde on ${x.nimi}, ${kmText(d)}${dir ? " " + dir : ""}. `;
+    const body = x.joki ? Promise.resolve(x.tarina || aboutText(x)) : x.osm ? natureText(x, p) : Promise.resolve(x.tarina);
+    enqueue(body.then(t => head + t), x);
+    render();
+  } catch (e) {
+    manual = false;
+    err(e.message || String(e));
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Kerro lähin kohde";
+  }
+});
 
 $("skip").addEventListener("click", () => { skipN++; speechSynthesis.cancel(); });
 $("again").addEventListener("click", () => {
