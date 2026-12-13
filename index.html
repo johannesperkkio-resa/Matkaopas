@@ -223,7 +223,8 @@ async function pump() {
   while (queue.length && running) {
     const item = queue.shift();
     if (item.poi) show(item.poi);
-    await say(item.text);
+    const text = await Promise.resolve(item.text).catch(() => "");
+    if (text) await say(text);
   }
   speaking = false;
 }
@@ -371,6 +372,72 @@ function distToLine(p, line) {
 }
 const riverDist = (p, r) => Math.min(...r.lines.map(l => distToLine(p, l)));
 
+// ---------- tietoa luontokohteista ilman artikkelia ----------
+const ABOUT = {
+  vaara: "Vaara on Itä- ja Pohjois-Suomelle tyypillinen loivarinteinen, usein metsän peittämä korkea mäki. Vaarat ovat ikivanhan, jo lähes kokonaan kuluneen vuoriston jäänteitä. Niiden lakiosat ovat usein kovaa kvartsiittia tai graniittia, joka on kestänyt kulutusta ympäristöä paremmin.",
+  tunturi: "Tunturi on metsänrajan yläpuolelle kohoava vuori, jonka laki on paljas tai varvikon peittämä. Tunturit ovat miljardeja vuosia vanhan vuoriston kuluneita jäänteitä, ja niiden pyöreät muodot ovat mannerjäätikön hiomia.",
+  huippu: "Suomen korkeat kohdat ovat useimmiten kallioperän kohoumia, joita mannerjäätikkö on hionut pyöreiksi. Viimeisen jääkauden jäätikkö suli Suomesta noin kymmenentuhatta vuotta sitten. Monilta korkeilta mäiltä on vanhastaan pidetty vartiotulia tai käytetty niitä maanmittauksen kolmiopisteinä.",
+  "mäki": "Suomen mäet ovat useimmiten kallioperän kohoumia, joita mannerjäätikkö on hionut pyöreiksi. Jäätikkö kulki luoteesta kaakkoon, ja siksi monen mäen luoteisrinne on loiva ja hiottu, kaakkoisrinne jyrkempi ja rosoisempi.",
+  "harju tai selänne": "Harju on jääkauden lopulla syntynyt pitkä hiekka- ja soraselänne. Se kerrostui jäätikön alla virranneen sulamisvesijoen uomaan, ja siksi harjut kulkevat usein kymmeniä kilometrejä samaan suuntaan. Harjuilla kulkee usein vanhoja teitä, ja niiden sisällä on puhdasta pohjavettä.",
+  kallionjyrkänne: "Kallionjyrkänteet ovat usein syntyneet kallioperän ruhjevyöhykkeisiin, joita jäätikkö on kuluttanut ja repinyt. Jyrkänteiden juurella on usein irronneista lohkareista syntynyt louhikko, ja pystysuorilla seinämillä kasvaa harvinaisia jäkäliä ja sammalia.",
+  rotko: "Rotko on kallioperän heikkousvyöhykkeeseen kulunut kapea ja syvä uoma. Jääkauden sulamisvedet ovat syventäneet monia rotkoja, ja niiden pohjalla on usein varjoisa ja kostea pienilmasto, jossa viihtyvät pohjoisemmat kasvit.",
+  laakso: "Suomen laaksot ovat useimmiten kallioperän murroslinjojen kohdalle syntyneitä painanteita, joita jäätikkö ja sulamisvedet ovat muokanneet.",
+  luola: "Suomen luolat ovat useimmiten rakoluolia tai lohkareluolia, koska kova graniittinen kallioperä ei liukene kuten kalkkikivi. Monet luolat tunnetaan kansantarinoista hiisien, rosvojen tai sotien aikaisten piilopaikkoina.",
+  "lähde": "Lähteessä pohjavesi purkautuu maan pinnalle. Lähdevesi on ympäri vuoden noin neljän tai viiden asteen lämpöistä, joten lähteet eivät talvellakaan jäädy kokonaan. Moniin lähteisiin liittyy kansanperinteessä uhrilähteen tai parantavan veden maine.",
+  siirtolohkare: "Siirtolohkare on mannerjäätikön mukanaan kuljettama ja sulaessaan paikalleen jättämä suuri kivi. Lohkare on voinut kulkeutua kymmeniä, joskus satoja kilometrejä alkuperäiseltä paikaltaan. Kansanperinteessä suuria kiviä selitettiin usein jättiläisten tai pirun heittelemiksi.",
+  kivi: "Suuret yksittäiset kivet ovat Suomessa yleensä mannerjäätikön kuljettamia siirtolohkareita. Näkyvät kivet toimivat ennen usein maamerkkeinä ja rajamerkkeinä.",
+  koski: "Koski on joen kohta, jossa vesi virtaa jyrkässä kohdassa kivien yli. Koskien voimaa käytettiin vuosisatoja myllyjen ja sahojen käyttövoimana, ja myöhemmin monet valjastettiin vesivoimaloiksi. Vapaana virtaavat kosket ovat tärkeitä lohikalojen kutupaikkoja.",
+  vesiputous: "Suomessa korkeita vesiputouksia on vähän, koska maasto on tasaista ja joet nuoria. Putoukset syntyvät yleensä kohtiin, joissa vesi virtaa kovan kalliokynnyksen yli.",
+  "näköalapaikka": "Näköalapaikat ovat yleensä seudun korkeimmilla kohdilla tai jyrkänteiden reunoilla, josta näkee ympäröivän järvi- ja metsämaiseman yli.",
+  kansallispuisto: "Kansallispuistot ovat valtion maille perustettuja luonnonsuojelualueita, joita hoitaa Metsähallitus. Niiden tarkoitus on suojella edustavia luontotyyppejä ja tarjota ihmisille mahdollisuus retkeillä luonnossa.",
+  joki: "Suomen joet ovat geologisesti nuoria. Ne alkoivat muotoutua vasta jääkauden jälkeen, kun maa kohosi jäätikön painon alta. Joet olivat vuosisatoja tärkeitä kulkureittejä, ja niiden varsille syntyivät ensimmäiset kylät ja pellot."
+};
+const NAMELORE = [
+  [/piru|pirun/i, "Pirun nimi on yleinen erikoisissa luonnonmuodostumissa. Kristinuskon tultua oudot kivet, kuopat ja kalliot selitettiin usein pirun tekemiksi."],
+  [/hiisi|hiiden/i, "Hiisi tarkoitti alun perin pyhää paikkaa tai vainajien kalmistoa. Myöhemmin hiidestä tuli metsän ja kallioiden henkiolento, jonka nimi annettiin oudoille kiville ja kirnuille."],
+  [/kirnu/i, "Kirnut ovat jääkauden sulamisvesien pyörteiden kallioon hiomia pyöreitä kuoppia. Pyörivä vesi kuljetti mukanaan kiviä, jotka porasivat kallioon syviäkin reikiä."],
+  [/jätin|jättiläis|kalevan|kalevanpoik/i, "Jättiläisiin ja Kalevanpoikiin viittaavat nimet ovat kansanperinteen selityksiä suurille kiville ja kivikoille, joita ihmisvoimin ei olisi voitu liikuttaa."],
+  [/linna/i, "Linna-nimi voi viitata muinaiseen linnavuoreen, eli jyrkkärinteiseen mäkeen, jota käytettiin rautakaudella ja keskiajalla varustettuna pakopaikkana."],
+  [/uhri/i, "Uhri-alkuiset nimet viittaavat vanhaan kansanuskoon. Uhrikiville ja -lähteille vietiin antimia, jotta karja, kalaonni tai sato menestyisi."],
+  [/kalma|kalmo|ruumis/i, "Kalma ja ruumis viittaavat nimissä usein vanhaan hautapaikkaan tai paikkaan, jossa vainajia säilytettiin talven yli ennen kirkkomaahan vientiä."],
+  [/pyhä/i, "Pyhä tarkoitti alun perin erotettua tai rajattua. Pyhä-alkuiset paikat ovat usein vanhoja rajapaikkoja tai palvontapaikkoja."],
+  [/lapin|lappi/i, "Lappi-alkuiset nimet Etelä- ja Keski-Suomessa voivat muistuttaa ajasta, jolloin saamelaisia asui paljon nykyistä etelämpänä."],
+  [/vartio|vahti/i, "Vartio- ja vahti-nimet kertovat usein paikasta, josta vartioitiin tai jolla pidettiin vartiotulia vihollisen lähestyessä."],
+  [/karhu/i, "Karhu oli muinaisille suomalaisille pyhä eläin, ja karhunimet ovat yleisiä metsäisissä maastonkohdissa."]
+];
+function aboutText(x) {
+  x.laji = x.laji || x.paikkakunta;
+  const n = x.nimi.toLowerCase();
+  const kind = x.joki ? "joki" : /tunturi/.test(n) ? "tunturi" : /vaara/.test(n) && /huippu|mäki/.test(x.laji || "") ? "vaara" : x.laji;
+  const parts = [];
+  const lore = NAMELORE.find(([re]) => re.test(x.nimi));
+  if (lore) parts.push(lore[1]);
+  if (ABOUT[kind]) parts.push(ABOUT[kind]);
+  return parts.join(" ");
+}
+// korkeusero tiehen ilmaisesta Open-Meteo-palvelusta
+async function heightAbove(x, p) {
+  x.laji = x.laji || x.paikkakunta;
+  if (!["huippu", "mäki", "harju tai selänne", "kallionjyrkänne", "näköalapaikka"].includes(x.laji)) return "";
+  try {
+    const ctl = new AbortController();
+    const t = setTimeout(() => ctl.abort(), 4000);
+    const r = await fetch(`https://api.open-meteo.com/v1/elevation?latitude=${x.lat},${p.lat}&longitude=${x.lon},${p.lon}`, { signal: ctl.signal });
+    clearTimeout(t);
+    const [top, road] = (await r.json()).elevation || [];
+    const ele = x.ele > 0 ? x.ele : top;
+    if (!(ele > 0) || !(road >= 0)) return "";
+    const diff = Math.round((ele - road) / 10) * 10;
+    if (diff < 20) return "";
+    return `Se kohoaa noin ${diff} metriä tien yläpuolelle.`;
+  } catch { return ""; }
+}
+async function natureText(x, p) {
+  const extra = [await heightAbove(x, p)];
+  if (!x.wikiText && !x.claudeText) extra.push(aboutText(x));
+  return [x.tarina, ...extra].filter(Boolean).join(" ");
+}
+
 // luontokohteiden tyypit OpenStreetMapissa ja niiden suomenkieliset nimet
 const NATURE = {
   "natural=peak": "huippu", "natural=hill": "mäki", "natural=ridge": "harju tai selänne", "natural=cliff": "kallionjyrkänne",
@@ -424,13 +491,15 @@ async function fetchNature(center) {
       if (pois.some(p => p.nimi === nimi && dist(p, here) < 5000)) continue;
       const ele = parseFloat(tags.ele);
       const laji = NATURE[kind];
-      const perus = laji.charAt(0).toUpperCase() + laji.slice(1) + (ele > 0 ? `, korkeus ${Math.round(ele)} metriä merenpinnasta.` : ".");
-      const poi = { nimi, paikkakunta: laji, lat, lon, tarina: perus, perus, title: wiki, tyyppi: "maasto", osm: true, lahde: "OpenStreetMap", id: "osm" + w.id, told: false };
+      const desc = tags["description:fi"] || tags.description || "";
+      const perus = laji.charAt(0).toUpperCase() + laji.slice(1) + (ele > 0 ? `, korkeus ${Math.round(ele)} metriä merenpinnasta.` : ".") + (desc ? " " + desc.replace(/[.!]?$/, ".") : "");
+      const poi = { nimi, paikkakunta: laji, laji, ele: ele > 0 ? ele : null, lat, lon, tarina: perus, perus, title: wiki, tyyppi: "maasto", osm: true, lahde: "OpenStreetMap", id: "osm" + w.id, told: false };
       pois.push(poi);
       if (wiki) fresh.push(poi);
     }
     if (fresh.length) await riverTexts(fresh);
     savePois();
+    if ($("src").value === "claude" && $("key").value.trim()) claudeNature(center);
     render();
   } catch {
     // luontohaku on lisäominaisuus: virhe ei saa pysäyttää muuta opasta
@@ -438,6 +507,36 @@ async function fetchNature(center) {
     riversBusy = false;
   }
 }
+async function claudeNature(center) {
+  const list = pois.filter(x => x.osm && !x.wikiText && !x.claudeText && !x.told && dist(x, center) < 20000).slice(0, 12);
+  if (!list.length) return;
+  try {
+    const res = await getClient().beta.messages.create({
+      model: "claude-opus-5-5",
+      max_tokens: 16000,
+      betas: ["server-side-fallback-2026-07-01"],
+      fallbacks: "default",
+      output_config: { effort: "low", format: { type: "json_schema", schema: {
+        type: "object", additionalProperties: false, required: ["kohteet"],
+        properties: { kohteet: { type: "array", items: { type: "object", additionalProperties: false, required: ["id", "tarina"],
+          properties: { id: { type: "string" }, tarina: { type: "string" } } } } }
+      } } },
+      system: SYSTEM,
+      messages: [{ role: "user", content: `Kirjoita jokaisesta alla olevasta luontokohteesta 50–90 sanan kerronta ääneen luettavaksi. Kerro, mitä tiedät juuri tästä kohteesta. Jos et tunne kohdetta, kerro sen tyypin synnystä ja seudun maisemasta ja kallioperästä yleisellä tasolla, äläkä keksi kohteelle omaa historiaa.
+Sävy: ${TONES[$("tone").value]}
+Kohteet:
+${list.map(x => `${x.id}: ${x.nimi}, ${x.laji}${x.ele ? ", korkeus " + Math.round(x.ele) + " m" : ""}, ${x.lat.toFixed(4)}, ${x.lon.toFixed(4)}`).join("\n")}` }]
+    });
+    if (res.stop_reason !== "end_turn") return;
+    const data = JSON.parse(res.content.filter(b => b.type === "text").map(b => b.text).join(""));
+    for (const k of data.kohteet || []) {
+      const x = list.find(y => y.id === k.id);
+      if (x && k.tarina) { x.tarina = (x.ele ? x.perus + " " : "") + k.tarina; x.claudeText = true; x.lahde = "OpenStreetMap ja Claude"; }
+    }
+    savePois();
+  } catch {}
+}
+
 async function riverTexts(list) {
   for (let i = 0; i < list.length; i += 20) {
     const part = list.slice(i, i + 20);
@@ -535,7 +634,7 @@ function onPosition(p) {
 
   // kerro lähellä olevista
   const radius = +$("radius").value;
-  const reach = x => x.tyyppi === "maasto" && (!x.osm || x.wikiText || x.paikkakunta === "huippu") ? Math.max(radius, 5000) : radius;
+  const reach = x => x.tyyppi === "maasto" && (!x.osm || x.wikiText || x.claudeText || ["huippu", "harju tai selänne", "näköalapaikka", "kansallispuisto"].includes(x.laji)) ? Math.max(radius, 5000) : radius;
   const near = pois.filter(x => !x.told && topicOk(x.tyyppi) && dist(p, x) < reach(x)).sort((a, b) => dist(p, a) - dist(p, b));
   for (const x of near) {
     x.told = true;
@@ -543,7 +642,8 @@ function onPosition(p) {
     const intro = x.tyyppi === "maasto"
       ? [side(p, x), kmText(d)].filter(Boolean).join(" ") + ": " + x.nimi + ". "
       : [x.nimi, x.paikkakunta].filter(Boolean).join(", ") + ". ";
-    enqueue(intro.charAt(0).toUpperCase() + intro.slice(1) + x.tarina, x);
+    const head = intro.charAt(0).toUpperCase() + intro.slice(1);
+    enqueue(x.osm ? natureText(x, p).then(t => head + t) : head + x.tarina, x);
   }
   if (near.length) savePois();
 
@@ -552,7 +652,7 @@ function onPosition(p) {
     for (const r of rivers.values()) {
       if (r.told || riverDist(p, r) > 400) continue;
       r.told = true;
-      enqueue(`Tässä virtaa ${r.nimi}. ` + (r.tarina || ""), r);
+      enqueue(`Tässä virtaa ${r.nimi}. ` + (r.tarina || aboutText(r)), r);
     }
   }
 
