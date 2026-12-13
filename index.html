@@ -236,6 +236,7 @@ async function pump() {
   }
   speaking = false;
   manual = false;
+  lastSpokenAt = Date.now();
 }
 function enqueue(text, poi) { queue.push({ text, poi }); pump(); }
 
@@ -399,6 +400,11 @@ const ABOUT = {
   vesiputous: "Suomessa korkeita vesiputouksia on vähän, koska maasto on tasaista ja joet nuoria. Putoukset syntyvät yleensä kohtiin, joissa vesi virtaa kovan kalliokynnyksen yli.",
   "näköalapaikka": "Näköalapaikat ovat yleensä seudun korkeimmilla kohdilla tai jyrkänteiden reunoilla, josta näkee ympäröivän järvi- ja metsämaiseman yli.",
   kansallispuisto: "Kansallispuistot ovat valtion maille perustettuja luonnonsuojelualueita, joita hoitaa Metsähallitus. Niiden tarkoitus on suojella edustavia luontotyyppejä ja tarjota ihmisille mahdollisuus retkeillä luonnossa.",
+  autiotupa: "Autiotupa on erämaahan rakennettu lukitsematon tupa, jossa kulkija saa yöpyä maksutta. Tupaverkosto syntyi aikanaan poromiesten, metsätyömiesten ja rajavartijoiden tarpeisiin, ja nykyään tupia ylläpitää Metsähallitus. Tupaperinteeseen kuuluu, että myöhemmin tulijalle tehdään aina tilaa ja kuivia puita jätetään seuraavalle.",
+  tunturitupa: "Tunturituvat ovat tunturien ja erämaiden yöpymispaikkoja. Ne ovat olleet vaeltajien ja poromiesten turvapaikkoja pakkasella ja pyryssä.",
+  suo: "Lapin laajat suot ovat enimmäkseen aapasoita eli jänkiä. Niiden keskiosa on märkä ja vetinen, ja pinnalla vuorottelevat kapeat turvejänteet ja vesisilmäkkeet. Aapasuot ovat tärkeitä kahlaajien ja muiden lintujen pesimäpaikkoja.",
+  "vesistö": "",
+  "muinaisjäännös": "Muinaisjäännökset ovat lain suojaamia jälkiä menneiltä vuosisadoilta ja -tuhansilta. Lapissa ne ovat usein kivikautisia asuinpaikkoja, peuranpyyntiin käytettyjä pyyntikuoppia tai saamelaisten pyhiä seitapaikkoja.",
   joki: "Suomen joet ovat geologisesti nuoria. Ne alkoivat muotoutua vasta jääkauden jälkeen, kun maa kohosi jäätikön painon alta. Joet olivat vuosisatoja tärkeitä kulkureittejä, ja niiden varsille syntyivät ensimmäiset kylät ja pellot."
 };
 const NAMELORE = [
@@ -414,14 +420,53 @@ const NAMELORE = [
   [/vartio|vahti/i, "Vartio- ja vahti-nimet kertovat usein paikasta, josta vartioitiin tai jolla pidettiin vartiotulia vihollisen lähestyessä."],
   [/karhu/i, "Karhu oli muinaisille suomalaisille pyhä eläin, ja karhunimet ovat yleisiä metsäisissä maastonkohdissa."]
 ];
+const LAPPI_KYLA = "Lapin kylät syntyivät usein jokien ja järvien rannoille, joilta sai kalaa ja niittyheinää. Lapin sodassa syksyllä 1944 vetäytyvät saksalaiset joukot polttivat suurimman osan Lapin rakennuksista, ja useimmat kylät rakennettiin uudelleen sodan jälkeen.";
+
+// Lapin ja Pohjois-Suomen paikannimien sanoja: [tunniste, selitys]
+const NAMEWORDS = [
+  [/oaivi|oaiv/i, "Nimen osa oaivi on saamea ja tarkoittaa päätä. Tuntureiden nimissä se tarkoittaa pyöreää tunturin lakea."],
+  [/kero/i, "Kero tarkoittaa pyöreälakista, puutonta tunturin huippua."],
+  [/tunturi/i, "Sana tunturi on lainattu saamen kielestä, jossa tuoddar tarkoittaa tunturia."],
+  [/vaara/i, "Sanan vaara arvellaan tulleen suomeen saamen kielestä, jossa várri tarkoittaa vuorta."],
+  [/pahta/i, "Pahta tarkoittaa jyrkkää kallioseinämää. Sana tulee saamen kielestä, jossa bákti tarkoittaa kalliota."],
+  [/kuru/i, "Kuru tarkoittaa jyrkkärinteistä, kapeaa laaksoa tai rotkoa."],
+  [/lompolo/i, "Lompolo on joen levenemä, eli kohta, jossa joki laajenee järven kaltaiseksi suvannoksi. Sana tulee saamen kielestä, jossa luoppal tarkoittaa samaa."],
+  [/suvanto/i, "Suvanto tarkoittaa joen tyyntä ja hidasvirtaista kohtaa."],
+  [/köngäs/i, "Köngäs tarkoittaa Lapin murteissa vesiputousta tai hyvin jyrkkää koskea."],
+  [/jänkä/i, "Jänkä tarkoittaa suota, erityisesti laajaa ja märkää aapasuota. Sana tulee saamen kielestä, jossa jeaggi tarkoittaa suota."],
+  [/aapa/i, "Aapa tarkoittaa laajaa, avointa ja märkää suota."],
+  [/vuoma/i, "Vuoma tarkoittaa laajaa jokilaaksoa tai suoalankoa. Sana tulee saamen sanasta vuopmi."],
+  [/vuopio/i, "Vuopio tarkoittaa kapeaa ja pitkää lahdenpohjukkaa."],
+  [/kaltio/i, "Kaltio tarkoittaa lähdettä. Sana tulee saamen kielestä, jossa gáldu tarkoittaa lähdettä."],
+  [/kaira/i, "Kaira tarkoittaa laajaa, asumatonta erämaata."],
+  [/rova/i, "Rova tarkoittaa kivikkoista tai metsäpalon polttamaa mäkeä. Sama sana on myös Rovaniemen nimessä."],
+  [/palo/i, "Palo viittaa nimissä yleensä vanhaan metsäpaloon."],
+  [/selkä/i, "Selkä tarkoittaa maastonimissä pitkää ja loivaa harjannetta."],
+  [/kangas/i, "Kangas tarkoittaa kuivaa, hiekkapohjaista mäntymetsää."],
+  [/seita|seida|sieidi/i, "Seita eli sieidi on saamelaisten pyhä paikka, usein erikoisen muotoinen kivi tai kallio, jolle uhrattiin kala- ja metsästysonnen toivossa."],
+  [/(^|[\s-])akka/i, "Akka-nimet voivat viitata saamelaisten pyhiin paikkoihin. Saamen áhkká tarkoittaa vanhaa naista, ja sana liittyy myös muinaisiin naisjumaluuksiin."],
+  [/^kota|kota$/i, "Kota on saamelaisten ja poromiesten perinteinen kartiomainen asumus."],
+  [/poro/i, "Nimi viittaa poroihin ja poronhoitoon, joka on ollut Lapin elinkeino vuosisatoja."]
+];
+const SAAME = [["name:se", "Pohjoissaameksi"], ["name:smn", "Inarinsaameksi"], ["name:sms", "Koltansaameksi"]];
+function nameText(x) {
+  const hits = NAMEWORDS.filter(([re]) => re.test(x.nimi)).slice(0, 2).map(w => w[1]);
+  if (x.saame) hits.unshift(x.saame);
+  return hits.join(" ");
+}
+
+const toldAbout = new Set();   // samaa tyyppikuvausta ei toisteta matkan aikana
 function aboutText(x) {
   x.laji = x.laji || x.paikkakunta;
   const n = x.nimi.toLowerCase();
   const kind = x.joki ? "joki" : /tunturi/.test(n) ? "tunturi" : /vaara/.test(n) && /huippu|mäki/.test(x.laji || "") ? "vaara" : x.laji;
   const parts = [];
   const lore = NAMELORE.find(([re]) => re.test(x.nimi));
+  const names = nameText(x);
+  if (names) parts.push(names);
   if (lore) parts.push(lore[1]);
-  if (ABOUT[kind]) parts.push(ABOUT[kind]);
+  const general = kind === "kylä" ? (x.lat >= 65.5 ? LAPPI_KYLA : "") : ABOUT[kind] || "";
+  if (general && !toldAbout.has(general)) { toldAbout.add(general); parts.push(general); }
   return parts.join(" ");
 }
 // korkeusero tiehen ilmaisesta Open-Meteo-palvelusta
@@ -458,26 +503,39 @@ const NATURE = {
 };
 // nämä otetaan mukaan vain, jos niistä on Wikipedia-artikkeli (muuten niitä on liikaa)
 const ONLY_NOTABLE = ["natural=water", "natural=wetland", "natural=bay", "natural=strait", "natural=sand", "boundary=protected_area", "leisure=nature_reserve"];
+// harvaan asutuilla seuduilla haetaan myös nämä
+const EXTRA = { "tourism=wilderness_hut": "autiotupa", "tourism=alpine_hut": "tunturitupa", "place=village": "kylä", "place=hamlet": "kylä" };
+const HISTORIC = { archaeological_site: "muinaisjäännös", ruins: "rauniot", battlefield: "taistelupaikka", memorial: "muistomerkki", monument: "muistomerkki", church: "vanha kirkko", fort: "linnoitus", mine: "vanha kaivos", boundary_stone: "rajakivi", wayside_shrine: "pyhäpaikka" };
+const LAJI_HISTORIA = new Set(["kylä", ...Object.values(HISTORIC), "historiallinen kohde"]);
 function natureKind(tags) {
-  for (const k of Object.keys(NATURE)) { const [a, b] = k.split("="); if (tags[a] === b) return k; }
+  for (const k of [...Object.keys(NATURE), ...Object.keys(EXTRA)]) { const [a, b] = k.split("="); if (tags[a] === b) return k; }
+  if (tags.historic) return "historic=" + tags.historic;
   return null;
+}
+const lajiOf = kind => NATURE[kind] || EXTRA[kind] || (kind.startsWith("historic=") ? HISTORIC[kind.slice(9)] || "historiallinen kohde" : kind);
+
+async function overpass(center, radius, sparse) {
+  const at = `(around:${radius},${center.lat.toFixed(5)},${center.lon.toFixed(5)})`;
+  const sel = Object.keys(NATURE).map(k => {
+    const [a, b] = k.split("=");
+    return `nwr["${a}"="${b}"]["name"]${ONLY_NOTABLE.includes(k) && !sparse ? '["wikipedia"]' : ""}${at};`;
+  }).join("") + `nwr["tourism"="wilderness_hut"]["name"]${at};nwr["historic"="archaeological_site"]["name"]${at};` +
+    (sparse ? `nwr["tourism"="alpine_hut"]["name"]${at};nwr["historic"]["name"]${at};node["place"~"^(village|hamlet)$"]["name"]${at};` : "");
+  const q = `[out:json][timeout:40];way["waterway"="river"]["name"]${at};out tags geom;(${sel});out tags center 600;`;
+  const r = await fetch("https://overpass-api.de/api/interpreter", { method: "POST", body: new URLSearchParams({ data: q }) });
+  if (!r.ok) return [];
+  return (await r.json()).elements || [];
 }
 
 async function fetchNature(center) {
   if (riversBusy) return;
   riversBusy = true;
   try {
-    const at = `(around:15000,${center.lat.toFixed(5)},${center.lon.toFixed(5)})`;
-    const sel = Object.keys(NATURE).map(k => {
-      const [a, b] = k.split("=");
-      return `nwr["${a}"="${b}"]["name"]${ONLY_NOTABLE.includes(k) ? '["wikipedia"]' : ""}${at};`;
-    }).join("");
-    const q = `[out:json][timeout:25];way["waterway"="river"]["name"]${at};out tags geom;(${sel});out tags center 300;`;
-    const r = await fetch("https://overpass-api.de/api/interpreter", { method: "POST", body: new URLSearchParams({ data: q }) });
-    if (!r.ok) return;
-    const data = await r.json();
+    let els = await overpass(center, 15000, false);
+    const found = els.filter(e => e.tags && !e.tags.waterway?.startsWith("river") && e.tags.name).length;
+    if (found < 6) els = els.concat(await overpass(center, 40000, true));   // harva seutu: laajempi haku
     const fresh = [];
-    for (const w of data.elements || []) {
+    for (const w of els) {
       const tags = w.tags || {};
       const nimi = tags["name:fi"] || tags.name;
       if (!nimi) continue;
@@ -486,7 +544,8 @@ async function fetchNature(center) {
         if (!w.geometry?.length) continue;
         let river = rivers.get(nimi);
         if (!river) {
-          river = { nimi, lines: [], title: wiki || nimi, tarina: "", told: false, tyyppi: "maasto", joki: true };
+          const sa = SAAME.find(([k]) => tags[k] && tags[k] !== nimi);
+          river = { nimi, lines: [], title: wiki || nimi, tarina: "", told: false, tyyppi: "maasto", joki: true, lat: w.geometry[0].lat, saame: sa ? `${sa[1]} joen nimi on ${tags[sa[0]]}.` : "" };
           rivers.set(nimi, river);
           fresh.push(river);
         }
@@ -497,12 +556,13 @@ async function fetchNature(center) {
       const lat = w.lat ?? w.center?.lat, lon = w.lon ?? w.center?.lon;
       if (!kind || lat == null) continue;
       const here = { lat, lon };
-      if (pois.some(p => p.nimi === nimi && dist(p, here) < 5000)) continue;
+      if (pois.some(p => p.id === "osm" + w.id || (p.nimi === nimi && dist(p, here) < 5000))) continue;
       const ele = parseFloat(tags.ele);
-      const laji = NATURE[kind];
+      const laji = kind === "natural=water" ? ({ pond: "lampi", reservoir: "tekojärvi", river: "joki", oxbow: "lampi" }[tags.water] || "järvi") : lajiOf(kind);
+      const sa = SAAME.find(([k]) => tags[k] && tags[k] !== nimi);
       const desc = tags["description:fi"] || tags.description || "";
       const perus = laji.charAt(0).toUpperCase() + laji.slice(1) + (ele > 0 ? `, korkeus ${Math.round(ele)} metriä merenpinnasta.` : ".") + (desc ? " " + desc.replace(/[.!]?$/, ".") : "");
-      const poi = { nimi, paikkakunta: laji, laji, ele: ele > 0 ? ele : null, lat, lon, tarina: perus, perus, title: wiki, tyyppi: "maasto", osm: true, lahde: "OpenStreetMap", id: "osm" + w.id, told: false };
+      const poi = { nimi, paikkakunta: laji, laji, ele: ele > 0 ? ele : null, lat, lon, tarina: perus, perus, title: wiki, tyyppi: LAJI_HISTORIA.has(laji) ? "historia" : "maasto", saame: sa ? `${sa[1]} paikan nimi on ${tags[sa[0]]}.` : "", osm: true, lahde: "OpenStreetMap", id: "osm" + w.id, told: false };
       pois.push(poi);
       if (wiki) fresh.push(poi);
     }
@@ -665,6 +725,9 @@ function onPosition(p) {
     }
   }
 
+  // tyhjä taival: kerro seudusta tai Lapin teemoista
+  if (!speaking && !queue.length && Date.now() - lastSpokenAt > FILLER_MS) tellFiller(p);
+
   // ennakkohaku: uusi haku, kun on ajettu 12 km tai edessä on vähän kohteita
   const ahead = pois.filter(x => !x.told && dist(p, x) < 25000).length;
   const moved = lastFetchAt ? dist(p, lastFetchAt) : Infinity;
@@ -743,6 +806,7 @@ $("go").addEventListener("click", () => {
     try { getClient(); } catch (e) { err(e.message); $("settings").open = true; $("key").focus(); return; }
   }
   running = true;
+  toldAbout.clear();
   err("");
   $("go").textContent = "Lopeta";
   $("go").classList.add("on");
@@ -771,6 +835,90 @@ function stop() {
   status("Matka pysäytetty.");
 }
 
+// ---------- täytekertomukset tyhjille taipaleille ----------
+const THEMES = [
+  ["Poronhoito", "Poronhoitoalue kattaa noin kolmanneksen Suomen pinta-alasta, ja talvella siellä laiduntaa noin 200 000 poroa. Jokainen poro on jonkun omistama, vaikka ne liikkuvat vapaasti metsissä ja tuntureilla. Omistajan tunnistaa korvamerkistä, joka leikataan vasan korvaan kesän vasanmerkinnässä. Poronhoitajat kuuluvat paliskuntiin, joita on 54. Syksyllä ja alkutalvella porot kootaan erotusaitoihin, joissa ne lajitellaan omistajittain ja osa teurastetaan."],
+  ["Saamelaiset", "Saamelaiset ovat Euroopan unionin ainoa alkuperäiskansa. Suomessa saamelaisia on noin kymmenentuhatta, ja täällä puhutaan kolmea saamen kieltä: pohjoissaamea, inarinsaamea ja koltansaamea. Saamelaisten kotiseutualueeseen kuuluvat Enontekiö, Inari, Utsjoki ja Sodankylän pohjoisosa. Saamelaisten itsehallintoa hoitaa Saamelaiskäräjät, jonka kotipaikka on Inarin Sajos."],
+  ["Lapin sota", "Syyskuussa 1944 Suomi teki välirauhan Neuvostoliiton kanssa ja joutui ajamaan saksalaiset joukot pois maasta. Vetäytyessään saksalaiset polttivat Lapin poltetun maan taktiikalla: Rovaniemestä tuhoutui noin yhdeksän kymmenestä rakennuksesta, ja koko Lapista evakuoitiin yli satatuhatta ihmistä Ruotsiin ja Pohjanmaalle. Viimeiset saksalaiset poistuivat Käsivarresta huhtikuussa 1945. Jälleenrakennus kesti vuosia, ja siksi Lapin kylissä näkee paljon sodanjälkeisiä rintamamiestaloja."],
+  ["Kullankaivuu", "Lapin kultahistoria alkoi vuonna 1868, kun Ivalojoelta löydettiin kultaa. Seuraavina vuosina joelle ryntäsi satoja kullanetsijöitä eri puolilta Suomea. Myöhemmin tunnetuin kulta-alue on ollut Lemmenjoki, jonne kullankaivajat tulivat toisen maailmansodan jälkeen. Kultaa huuhdotaan yhä vaskooleilla ja rännillä, ja Tankavaarassa on kultamuseo."],
+  ["Uitto", "Ennen maanteitä ja rekkoja puut kuljetettiin Lapin metsistä vesiteitse. Keväällä tukit uitettiin tulvan mukana jokia pitkin kohti rannikon sahoja, ja tukkilaiset ohjasivat niitä keksien kanssa koskien läpi. Kemijoella uittoa jatkui aina vuoteen 1991. Joen suuret kosket valjastettiin sodan jälkeen vesivoimaloiksi, joista ensimmäinen oli Isohaara vuonna 1949."],
+  ["Kaamos ja yötön yö", "Napapiirin pohjoispuolella aurinko ei talvipäivänseisauksen aikaan nouse lainkaan horisontin yläpuolelle. Tätä aikaa kutsutaan kaamokseksi. Pohjoisimmassa Lapissa kaamos kestää noin viisikymmentä päivää. Kesällä on päinvastoin: Utsjoella aurinko pysyy taivaalla yötä päivää yli kaksi kuukautta."],
+  ["Revontulet", "Revontulet syntyvät, kun Auringosta virtaavat sähköisesti varatut hiukkaset törmäävät ilmakehän kaasuihin noin sadan kilometrin korkeudessa ja sitä ylempänä. Tavallisin vihreä väri syntyy hapesta. Lapissa revontulia näkee pimeänä vuodenaikana selkeinä öinä hyvin usein, pohjoisimmassa Lapissa useampana kuin joka toisena selkeänä yönä."],
+  ["Tunturien synty", "Suurin osa Lapin tuntureista on ikivanhan kallioperän kuluneita kohoumia. Ne ovat säilyneet ympäristöään korkeampina, koska niiden kivilajit ovat kestäneet kulutusta paremmin. Käsivarren korkeat tunturit kuuluvat sen sijaan nuorempaan, noin 400 miljoonaa vuotta sitten syntyneeseen Skandinavian vuoristoon. Suomen korkein kohta on Haltin rinteellä 1324 metrin korkeudessa, mutta Haltin huippu on Norjan puolella."],
+  ["Napapiiri", "Napapiiri on leveyspiiri, jonka pohjoispuolella aurinko ei ainakaan yhtenä päivänä vuodessa laske tai nouse. Napapiiri ei pysy paikallaan, vaan siirtyy maapallon akselin kallistuman vaihtelun vuoksi noin viisitoista metriä vuodessa pohjoiseen."]
+];
+let lastSpokenAt = Date.now();
+let fillerBusy = false, fillerTurn = 0;
+const FILLER_MS = 6 * 60 * 1000;
+async function municipality(p) {
+  const r = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=10&accept-language=fi&lat=${p.lat}&lon=${p.lon}`);
+  if (!r.ok) return "";
+  const a = (await r.json()).address || {};
+  return a.municipality || a.city || a.town || a.village || "";
+}
+async function kuntaChunks(name) {
+  for (const title of [name, name + " (kunta)"]) {
+    const q = new URLSearchParams({ action: "query", format: "json", formatversion: "2", origin: "*", redirects: "1", titles: title, prop: "extracts|description", explaintext: "1", exsectionformat: "wiki" });
+    const r = await fetch("https://fi.wikipedia.org/w/api.php?" + q);
+    if (!r.ok) return [];
+    const pg = (await r.json()).query?.pages?.[0];
+    if (!pg?.extract || /täsmennyssivu/i.test(pg.description || "")) continue;
+    // otetaan historia-, luonto- ja kulttuuriosiot pätkinä
+    const parts = pg.extract.split(/\n(?===\s*[^=\s])/);
+    const want = parts.filter(sec => /^==\s*(Historia|Luonto|Maantiede|Kulttuuri|Nähtävyydet|Elinkeino)/i.test(sec));
+    const chunks = [];
+    for (const sec of want) {
+      const heading = sec.match(/^==+ *([^=]+?) *==+/)?.[1] || "";
+      const body = sec.replace(/^==+[^\n]*\n?/gm, " ").replace(/\s+/g, " ").trim();
+      const sents = body.match(/[^.!?]+[.!?]+/g) || [];
+      let cur = "";
+      for (const st of sents) {
+        if ((cur + st).split(" ").length > 110 && cur) { chunks.push({ heading, text: cur.trim() }); cur = ""; }
+        cur += st;
+      }
+      if (cur.trim().split(" ").length > 20) chunks.push({ heading, text: cur.trim() });
+    }
+    return chunks.slice(0, 12);
+  }
+  return [];
+}
+const kuntaCache = {};
+async function fillerText(p) {
+  const used = store.get("themes", []);
+  const lappi = p.lat >= 65.5;
+  const themeLeft = lappi ? THEMES.filter(t => !used.includes(t[0])) : [];
+  fillerTurn++;
+  if (fillerTurn % 2 === 1 || !themeLeft.length) {
+    try {
+      const name = await municipality(p);
+      if (name) {
+        kuntaCache[name] = kuntaCache[name] || await kuntaChunks(name);
+        const done = store.get("kunta:" + name, 0);
+        const c = kuntaCache[name][done];
+        if (c) {
+          store.set("kunta:" + name, done + 1);
+          const otsikko = name + (c.heading ? ", " + c.heading.toLowerCase() : "");
+          return { nimi: otsikko, text: otsikko + ". " + c.text, lahde: "Wikipedia" };
+        }
+      }
+    } catch {}
+  }
+  const t = themeLeft[0];
+  if (!t) return null;
+  store.set("themes", [...used, t[0]]);
+  return { nimi: t[0], text: t[0] + ". " + t[1], lahde: "Matkaopas" };
+}
+async function tellFiller(p) {
+  if (fillerBusy) return false;
+  fillerBusy = true;
+  try {
+    const f = await fillerText(p);
+    if (!f) return false;
+    enqueue(f.text, { nimi: f.nimi, paikkakunta: "", lahde: f.lahde, tarina: f.text });
+    return true;
+  } finally { fillerBusy = false; lastSpokenAt = Date.now(); }
+}
+
 // ---------- Kerro lähin kohde ----------
 function currentPos() {
   if (pos) return Promise.resolve(pos);
@@ -786,6 +934,7 @@ function candidates(p) {
   if ($("topic").value !== "historia") for (const r of rivers.values()) list.push({ x: r, d: riverDist(p, r) });
   return list.sort((a, b) => a.x.told - b.x.told || a.d - b.d);
 }
+let lastAreaFetch = null;
 const until = async (cond, ms) => { const end = Date.now() + ms; while (!cond() && Date.now() < end) await new Promise(r => setTimeout(r, 300)); };
 
 $("nearest").addEventListener("click", async () => {
@@ -803,15 +952,20 @@ $("nearest").addEventListener("click", async () => {
     const p = await currentPos();
     if (!pos) pos = p;
     let best = candidates(p).find(o => !o.x.told);
-    if (!best || best.d > 15000) {
+    const recent = lastAreaFetch && Date.now() - lastAreaFetch.t < 120000 && dist(p, lastAreaFetch) < 5000;
+    if ((!best || best.d > 15000) && !recent) {
+      lastAreaFetch = { lat: p.lat, lon: p.lon, t: Date.now() };
       // haetaan kohteet nykyisen sijainnin ympäriltä
       if ($("src").value === "claude") getClient();
       await until(() => !fetching, 60000);
       await Promise.all([fetchArea(p, p), $("topic").value !== "historia" ? fetchNature(p) : null]);
       await until(() => !riversBusy, 30000);
-      best = candidates(p).find(o => !o.x.told) || candidates(p)[0];
+      best = candidates(p).find(o => !o.x.told);
     }
-    if (!best) { enqueue("Lähistöltä ei löytynyt kohteita. Kokeile hetken päästä uudelleen."); return; }
+    if (!best) {
+      if (!(await tellFiller(p))) enqueue(pois.length || rivers.size ? "Kaikista lähiseudun kohteista on jo kerrottu." : "Lähistöltä ei löytynyt kohteita. Kokeile hetken päästä uudelleen.");
+      return;
+    }
     const { x, d } = best;
     x.told = true;
     savePois();
