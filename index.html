@@ -87,12 +87,20 @@ input,select{width:100%;min-height:46px;border-radius:10px;border:1px solid var(
     </select>
     </div>
 
+    <label for="topic">Aiheet</label>
+    <select id="topic">
+      <option value="molemmat">Historia ja maasto: vaarat, vuoret, harjut</option>
+      <option value="historia">Vain historia ja kulttuuri</option>
+      <option value="maasto">Vain maasto ja luonto</option>
+    </select>
+
     <label for="radius">Kerro kohteesta, kun etäisyys on alle</label>
     <select id="radius">
       <option value="1000">1 km</option>
       <option value="2000" selected>2 km</option>
       <option value="3000">3 km</option>
     </select>
+    <p class="note">Vaaroista ja vuorista kerrotaan aina viimeistään 5 km:n päässä, koska ne näkyvät kauas.</p>
 
     <label for="rate">Puhenopeus</label>
     <select id="rate">
@@ -126,7 +134,7 @@ const store = {
 };
 
 // ---------- asetukset ----------
-const settings = ["src", "key", "tone", "radius", "rate", "voice", "sim"];
+const settings = ["src", "key", "tone", "topic", "radius", "rate", "voice", "sim"];
 for (const id of settings) {
   const saved = store.get(id, null);
   if (saved !== null && id !== "voice") $(id).value = saved;
@@ -243,11 +251,12 @@ const SCHEMA = {
         properties: {
           nimi: { type: "string" },
           paikkakunta: { type: "string" },
+          tyyppi: { type: "string", enum: ["historia", "maasto"] },
           lat: { type: "number" },
           lon: { type: "number" },
           tarina: { type: "string" }
         },
-        required: ["nimi", "paikkakunta", "lat", "lon", "tarina"],
+        required: ["nimi", "paikkakunta", "tyyppi", "lat", "lon", "tarina"],
         additionalProperties: false
       }
     }
@@ -267,7 +276,9 @@ Tekstisi luetaan ääneen puhesynteesillä, joten:
 - kirjoita puhuttua, sujuvaa suomea; ei luetteloita, sulkeita, lyhenteitä eikä erikoismerkkejä
 - kirjoita vuosiluvut numeroina, mutta vältä pitkiä numerosarjoja
 - yksi tarina on 70–130 sanaa
-Valitse kohteita, joista on oikeasti kerrottavaa: kirkot, kartanot, linnat ja linnavuoret, taistelupaikat, muinaisjäännökset, vanhat kauppapaikat ja ruukit, merkittävien ihmisten syntysijat, kansallismaisemat ja paikalliset tarinat.
+Kohteita on kahta tyyppiä.
+Maasto: vaarat, vuoret, tunturit, korkeat mäet ja kalliot, harjut, rotkot, kurut, kosket ja kansallismaisemat. Kerro korkeus, miten muoto on syntynyt (jääkausi, muinaiset vuoristot, kallioperä), mitä huipulta näkee ja mitä tarinoita tai nimistöä paikkaan liittyy. Anna koordinaatit huipulle. Koska ne näkyvät kauas, ne saavat olla enintään 20 km:n päässä tiestä.
+Historia: Valitse kohteita, joista on oikeasti kerrottavaa: kirkot, kartanot, linnat ja linnavuoret, taistelupaikat, muinaisjäännökset, vanhat kauppapaikat ja ruukit, merkittävien ihmisten syntysijat, kansallismaisemat ja paikalliset tarinat.
 Ota mukaan vain kohteita, joiden olemassaolosta ja sijainnista olet varma. Koordinaattien pitää osua kohteeseen noin 500 metrin tarkkuudella. Mieluummin vähemmän kohteita kuin yksikin keksitty. Jos et ole varma yksityiskohdasta, jätä se pois.`;
 
 let client = null, clientKey = "";
@@ -281,6 +292,26 @@ function getClient() {
   return client;
 }
 
+// ---------- maasto ----------
+const HEIGHT = /vaara|tunturi|vuori|vuoret|mäki|harju|kallio|kuru|rotko|kanjoni|louhikko|jyrkänne|kumpu|näkötorni|kansallispuisto|luonnonpuisto|kansallismaisema|koski|putous|luola|kraatteri|moreeni|drumliini|kame/i;
+const NOT_TERRAIN = /kylä|kaupunginosa|asuinalue|kunta|taajama|asema|koulu|kirkko|kartano|yritys|urheilu|hiihtokeskus|tila\b/i;
+function isTerrain(title, desc) {
+  if (desc && HEIGHT.test(desc) && !NOT_TERRAIN.test(desc)) return true;
+  return HEIGHT.test(title) && !NOT_TERRAIN.test(desc || "");
+}
+function side(p, x) {
+  if (p.heading == null) return "";
+  const a = ((bearing(p, x) - p.heading + 540) % 360) - 180;
+  if (Math.abs(a) < 25) return "Edessä";
+  if (Math.abs(a) > 155) return "Takana";
+  return a > 0 ? "Oikealla" : "Vasemmalla";
+}
+function kmText(m) {
+  const k = Math.round(m / 1000);
+  return k < 1 ? "alle kilometrin päässä" : k === 1 ? "noin kilometrin päässä" : `noin ${k} kilometrin päässä`;
+}
+const topicOk = t => $("topic").value === "molemmat" || (t === "maasto") === ($("topic").value === "maasto");
+
 // ---------- Wikipedia ----------
 function trimWords(t, n) {
   const w = t.replace(/\s+/g, " ").trim().split(" ");
@@ -289,7 +320,7 @@ function trimWords(t, n) {
   const end = cut.lastIndexOf(".");
   return end > 80 ? cut.slice(0, end + 1) : cut + ".";
 }
-async function fetchWiki(here, center) {
+async function wikiNear(center) {
   const q = new URLSearchParams({
     action: "query", format: "json", formatversion: "2", origin: "*",
     generator: "geosearch", ggscoord: center.lat.toFixed(5) + "|" + center.lon.toFixed(5),
@@ -307,8 +338,19 @@ async function fetchWiki(here, center) {
       lat: p.coordinates[0].lat,
       lon: p.coordinates[0].lon,
       tarina: trimWords(p.extract, 110),
+      tyyppi: isTerrain(p.title, p.description) ? "maasto" : "historia",
       lahde: "Wikipedia"
     }));
+}
+async function fetchWiki(here, center) {
+  const tasks = [wikiNear(center)];
+  // vaarat ja vuoret näkyvät kauas: haetaan myös tien molemmilta puolilta
+  if ($("topic").value !== "historia" && here.heading != null) {
+    tasks.push(wikiNear(project(center, here.heading + 90, 9000)), wikiNear(project(center, here.heading - 90, 9000)));
+  }
+  const [main, ...sides] = await Promise.all(tasks);
+  const all = main.concat(...sides.map(list => list.filter(k => k.tyyppi === "maasto")));
+  return all.filter(k => topicOk(k.tyyppi));
 }
 
 async function fetchArea(here) {
@@ -321,7 +363,7 @@ async function fetchArea(here) {
 
   const ask = `Sijainti nyt: ${here.lat.toFixed(4)}, ${here.lon.toFixed(4)}.
 ${moving ? `Auto ajaa suuntaan ${compass(here.heading)} (${Math.round(here.heading)} astetta) noin ${Math.round(here.speed * 3.6)} km/h.` : "Auto seisoo tai suunta ei ole tiedossa."}
-Etsi 4–8 historia- tai kulttuurikohdetta, jotka ovat enintään 15 km:n päässä pisteestä ${center.lat.toFixed(4)}, ${center.lon.toFixed(4)}${moving ? " eli ajosuunnassa edessäpäin" : ""}. Painota kohteita, jotka ovat lähellä todennäköistä ajoreittiä.
+Etsi 4–8 kohdetta (${{molemmat: "sekä historia- että maastokohteita, erityisesti vaaroja ja vuoria", historia: "vain historia- ja kulttuurikohteita", maasto: "vain maastokohteita, erityisesti vaaroja, vuoria ja tuntureita"}[$("topic").value]}), jotka ovat enintään 15 km:n päässä pisteestä ${center.lat.toFixed(4)}, ${center.lon.toFixed(4)}${moving ? " eli ajosuunnassa edessäpäin" : ""}. Painota kohteita, jotka ovat lähellä todennäköistä ajoreittiä.
 ${known.length ? `Näistä on jo kerrottu, älä toista niitä: ${known.join(", ")}.` : ""}
 Sävy: ${TONES[$("tone").value]}
 Kirjoita myös lyhyt johdanto seutuun, johon ollaan tulossa.`;
@@ -348,6 +390,7 @@ Kirjoita myös lyhyt johdanto seutuun, johon ollaan tulossa.`;
     }
     let added = 0;
     for (const k of data.kohteet || []) {
+      if (!topicOk(k.tyyppi)) continue;
       if (!isFinite(k.lat) || !isFinite(k.lon)) continue;
       if (pois.some(p => p.nimi === k.nimi || dist(p, k) < 150)) continue;
       pois.push({ ...k, id: Date.now() + "-" + added, told: false });
@@ -382,10 +425,15 @@ function onPosition(p) {
 
   // kerro lähellä olevista
   const radius = +$("radius").value;
-  const near = pois.filter(x => !x.told && dist(p, x) < radius).sort((a, b) => dist(p, a) - dist(p, b));
+  const reach = x => x.tyyppi === "maasto" ? Math.max(radius, 5000) : radius;
+  const near = pois.filter(x => !x.told && topicOk(x.tyyppi) && dist(p, x) < reach(x)).sort((a, b) => dist(p, a) - dist(p, b));
   for (const x of near) {
     x.told = true;
-    enqueue([x.nimi, x.paikkakunta].filter(Boolean).join(", ") + ". " + x.tarina, x);
+    const d = dist(p, x);
+    const intro = x.tyyppi === "maasto"
+      ? [side(p, x), kmText(d)].filter(Boolean).join(" ") + ": " + x.nimi + ". "
+      : [x.nimi, x.paikkakunta].filter(Boolean).join(", ") + ". ";
+    enqueue(intro.charAt(0).toUpperCase() + intro.slice(1) + x.tarina, x);
   }
   if (near.length) savePois();
 
@@ -402,7 +450,7 @@ function render() {
   if (!pos) return;
   const items = pois
     .map(x => ({ x, d: dist(pos, x) }))
-    .filter(o => o.d < 30000)
+    .filter(o => o.d < 30000 && topicOk(o.x.tyyppi))
     .sort((a, b) => a.x.told - b.x.told || a.d - b.d)
     .slice(0, 8);
   $("listhead").textContent = items.length ? "Kohteet lähistöllä" : "Tulevat kohteet";
@@ -410,7 +458,7 @@ function render() {
     const li = document.createElement("li");
     if (x.told) li.className = "done";
     const b = document.createElement("b"); b.textContent = x.nimi;
-    const s = document.createElement("small"); s.textContent = x.told ? "kerrottu" : (d / 1000).toFixed(1) + " km";
+    const s = document.createElement("small"); s.textContent = x.told ? "kerrottu" : (x.tyyppi === "maasto" ? "maasto · " : "") + (d / 1000).toFixed(1) + " km";
     li.append(b, s);
     ul.append(li);
   }
