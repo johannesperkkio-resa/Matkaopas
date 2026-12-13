@@ -235,7 +235,7 @@ function show(p) {
   const h = document.createElement("h2");
   h.textContent = p.nimi;
   const s = document.createElement("p");
-  s.textContent = [p.paikkakunta, p.lahde && "Lähde: " + p.lahde].filter(Boolean).join(" · ");
+  s.textContent = [p.paikkakunta, p.joki ? "joki · Lähde: OpenStreetMap ja Wikipedia" : p.lahde && "Lähde: " + p.lahde].filter(Boolean).join(" · ");
   $("now").append(h, s);
 }
 
@@ -353,6 +353,115 @@ async function fetchWiki(here, center) {
   return all.filter(k => topicOk(k.tyyppi));
 }
 
+// ---------- joet (OpenStreetMap + Wikipedia) ----------
+const rivers = new Map();   // nimi -> {nimi, lines, title, tarina, told, tyyppi, joki}
+let riversBusy = false;
+function distToLine(p, line) {
+  // tasoprojektio riittää muutaman kilometrin etäisyyksille
+  const kx = 111320 * Math.cos(rad(p.lat)), ky = 110540;
+  let best = Infinity;
+  for (let i = 1; i < line.length; i++) {
+    const ax = (line[i - 1].lon - p.lon) * kx, ay = (line[i - 1].lat - p.lat) * ky;
+    const bx = (line[i].lon - p.lon) * kx, by = (line[i].lat - p.lat) * ky;
+    const dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy;
+    const t = l2 ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / l2)) : 0;
+    best = Math.min(best, Math.hypot(ax + t * dx, ay + t * dy));
+  }
+  return best;
+}
+const riverDist = (p, r) => Math.min(...r.lines.map(l => distToLine(p, l)));
+
+// luontokohteiden tyypit OpenStreetMapissa ja niiden suomenkieliset nimet
+const NATURE = {
+  "natural=peak": "huippu", "natural=hill": "mäki", "natural=ridge": "harju tai selänne", "natural=cliff": "kallionjyrkänne",
+  "natural=gorge": "rotko", "natural=valley": "laakso", "natural=cave_entrance": "luola", "natural=spring": "lähde",
+  "natural=stone": "siirtolohkare", "natural=rock": "kivi", "natural=sand": "hiekkakangas", "natural=bay": "lahti",
+  "natural=strait": "salmi", "natural=water": "vesistö", "natural=wetland": "suo", "waterway=waterfall": "vesiputous",
+  "waterway=rapids": "koski", "tourism=viewpoint": "näköalapaikka", "boundary=national_park": "kansallispuisto",
+  "boundary=protected_area": "suojelualue", "leisure=nature_reserve": "luonnonsuojelualue"
+};
+// nämä otetaan mukaan vain, jos niistä on Wikipedia-artikkeli (muuten niitä on liikaa)
+const ONLY_NOTABLE = ["natural=water", "natural=wetland", "natural=bay", "natural=strait", "natural=sand", "boundary=protected_area", "leisure=nature_reserve"];
+function natureKind(tags) {
+  for (const k of Object.keys(NATURE)) { const [a, b] = k.split("="); if (tags[a] === b) return k; }
+  return null;
+}
+
+async function fetchNature(center) {
+  if (riversBusy) return;
+  riversBusy = true;
+  try {
+    const at = `(around:15000,${center.lat.toFixed(5)},${center.lon.toFixed(5)})`;
+    const sel = Object.keys(NATURE).map(k => {
+      const [a, b] = k.split("=");
+      return `nwr["${a}"="${b}"]["name"]${ONLY_NOTABLE.includes(k) ? '["wikipedia"]' : ""}${at};`;
+    }).join("");
+    const q = `[out:json][timeout:25];way["waterway"="river"]["name"]${at};out tags geom;(${sel});out tags center 300;`;
+    const r = await fetch("https://overpass-api.de/api/interpreter", { method: "POST", body: new URLSearchParams({ data: q }) });
+    if (!r.ok) return;
+    const data = await r.json();
+    const fresh = [];
+    for (const w of data.elements || []) {
+      const tags = w.tags || {};
+      const nimi = tags["name:fi"] || tags.name;
+      if (!nimi) continue;
+      const wiki = (tags.wikipedia || "").startsWith("fi:") ? tags.wikipedia.slice(3) : "";
+      if (tags.waterway === "river") {
+        if (!w.geometry?.length) continue;
+        let river = rivers.get(nimi);
+        if (!river) {
+          river = { nimi, lines: [], title: wiki || nimi, tarina: "", told: false, tyyppi: "maasto", joki: true };
+          rivers.set(nimi, river);
+          fresh.push(river);
+        }
+        if (!river.lines.some(l => l.length === w.geometry.length && l[0].lat === w.geometry[0].lat)) river.lines.push(w.geometry);
+        continue;
+      }
+      const kind = natureKind(tags);
+      const lat = w.lat ?? w.center?.lat, lon = w.lon ?? w.center?.lon;
+      if (!kind || lat == null) continue;
+      const here = { lat, lon };
+      if (pois.some(p => p.nimi === nimi && dist(p, here) < 5000)) continue;
+      const ele = parseFloat(tags.ele);
+      const laji = NATURE[kind];
+      const perus = laji.charAt(0).toUpperCase() + laji.slice(1) + (ele > 0 ? `, korkeus ${Math.round(ele)} metriä merenpinnasta.` : ".");
+      const poi = { nimi, paikkakunta: laji, lat, lon, tarina: perus, perus, title: wiki, tyyppi: "maasto", osm: true, lahde: "OpenStreetMap", id: "osm" + w.id, told: false };
+      pois.push(poi);
+      if (wiki) fresh.push(poi);
+    }
+    if (fresh.length) await riverTexts(fresh);
+    savePois();
+    render();
+  } catch {
+    // luontohaku on lisäominaisuus: virhe ei saa pysäyttää muuta opasta
+  } finally {
+    riversBusy = false;
+  }
+}
+async function riverTexts(list) {
+  for (let i = 0; i < list.length; i += 20) {
+    const part = list.slice(i, i + 20);
+    const q = new URLSearchParams({
+      action: "query", format: "json", formatversion: "2", origin: "*", redirects: "1",
+      titles: part.map(r => r.title).join("|"),
+      prop: "extracts|description", exintro: "1", explaintext: "1", exlimit: "20"
+    });
+    const r = await fetch("https://fi.wikipedia.org/w/api.php?" + q);
+    if (!r.ok) continue;
+    const data = await r.json();
+    const map = {};
+    for (const n of data.query?.normalized || []) map[n.to] = n.from;
+    for (const n of data.query?.redirects || []) map[n.to] = map[n.from] || n.from;
+    for (const pg of data.query?.pages || []) {
+      const asked = map[pg.title] || pg.title;
+      const river = part.find(x => x.title === asked || x.title === pg.title);
+      if (!river || !pg.extract || /täsmennyssivu/i.test(pg.description || "")) continue;
+      river.tarina = (river.perus ? river.perus + " " : "") + trimWords(pg.extract, 90);
+      if (river.osm) { river.wikiText = true; river.lahde = "OpenStreetMap ja Wikipedia"; }
+    }
+  }
+}
+
 async function fetchArea(here) {
   if (fetching) return;
   fetching = true;
@@ -360,6 +469,7 @@ async function fetchArea(here) {
   const moving = here.heading != null && here.speed > 4;
   const center = moving ? project(here, here.heading, 10000) : here;
   const known = pois.filter(p => dist(p, center) < 40000).map(p => p.nimi);
+  if ($("topic").value !== "historia") fetchNature(center);
 
   const ask = `Sijainti nyt: ${here.lat.toFixed(4)}, ${here.lon.toFixed(4)}.
 ${moving ? `Auto ajaa suuntaan ${compass(here.heading)} (${Math.round(here.heading)} astetta) noin ${Math.round(here.speed * 3.6)} km/h.` : "Auto seisoo tai suunta ei ole tiedossa."}
@@ -425,7 +535,7 @@ function onPosition(p) {
 
   // kerro lähellä olevista
   const radius = +$("radius").value;
-  const reach = x => x.tyyppi === "maasto" ? Math.max(radius, 5000) : radius;
+  const reach = x => x.tyyppi === "maasto" && (!x.osm || x.wikiText || x.paikkakunta === "huippu") ? Math.max(radius, 5000) : radius;
   const near = pois.filter(x => !x.told && topicOk(x.tyyppi) && dist(p, x) < reach(x)).sort((a, b) => dist(p, a) - dist(p, b));
   for (const x of near) {
     x.told = true;
@@ -436,6 +546,15 @@ function onPosition(p) {
     enqueue(intro.charAt(0).toUpperCase() + intro.slice(1) + x.tarina, x);
   }
   if (near.length) savePois();
+
+  // joet: kerro, kun tie kulkee joen kohdalla
+  if ($("topic").value !== "historia") {
+    for (const r of rivers.values()) {
+      if (r.told || riverDist(p, r) > 400) continue;
+      r.told = true;
+      enqueue(`Tässä virtaa ${r.nimi}. ` + (r.tarina || ""), r);
+    }
+  }
 
   // ennakkohaku: uusi haku, kun on ajettu 12 km tai edessä on vähän kohteita
   const ahead = pois.filter(x => !x.told && dist(p, x) < 25000).length;
@@ -448,8 +567,10 @@ function render() {
   const ul = $("list");
   ul.innerHTML = "";
   if (!pos) return;
+  const riverItems = $("topic").value === "historia" ? [] : [...rivers.values()].map(x => ({ x, d: riverDist(pos, x) }));
   const items = pois
     .map(x => ({ x, d: dist(pos, x) }))
+    .concat(riverItems)
     .filter(o => o.d < 30000 && topicOk(o.x.tyyppi))
     .sort((a, b) => a.x.told - b.x.told || a.d - b.d)
     .slice(0, 8);
@@ -458,7 +579,7 @@ function render() {
     const li = document.createElement("li");
     if (x.told) li.className = "done";
     const b = document.createElement("b"); b.textContent = x.nimi;
-    const s = document.createElement("small"); s.textContent = x.told ? "kerrottu" : (x.tyyppi === "maasto" ? "maasto · " : "") + (d / 1000).toFixed(1) + " km";
+    const s = document.createElement("small"); s.textContent = x.told ? "kerrottu" : (x.joki ? "joki · " : x.tyyppi === "maasto" ? "maasto · " : "") + (d / 1000).toFixed(1) + " km";
     li.append(b, s);
     ul.append(li);
   }
@@ -546,7 +667,7 @@ $("again").addEventListener("click", () => {
   if (!running) { status("Käynnistä matka ensin."); return; }
   enqueue(`${lastTold.nimi}. ${lastTold.tarina}`, lastTold);
 });
-$("clear").addEventListener("click", () => { pois = []; savePois(); lastFetchAt = null; render(); status("Välimuisti tyhjennetty."); });
+$("clear").addEventListener("click", () => { pois = []; rivers.clear(); savePois(); lastFetchAt = null; render(); status("Välimuisti tyhjennetty."); });
 </script>
 </body>
 </html>
