@@ -74,14 +74,28 @@ input,select{width:100%;min-height:46px;border-radius:10px;border:1px solid var(
     <label for="src">Tietolähde</label>
     <select id="src">
       <option value="wiki">Wikipedia (ilmainen, ei avainta)</option>
-      <option value="claude">Claude-tekoäly (vaatii API-avaimen)</option>
+      <option value="claude">Wikipedia + Clauden tarinat (vaatii API-avaimen)</option>
     </select>
-    <p class="note">Wikipedia-tilassa luetaan artikkelien alkuosat sellaisenaan. Claude kirjoittaa tarinat valitulla sävyllä.</p>
+    <p class="note">Kohteet haetaan aina Wikipediasta ja OpenStreetMapista. Claude-tilassa Claude kirjoittaa niiden tiedoista tarinan valitulla sävyllä juuri ennen kuin kohteesta kerrotaan.</p>
 
     <div id="claudeopts">
     <label for="key">Anthropic API -avain</label>
     <input id="key" type="password" autocomplete="off" placeholder="sk-ant-…">
     <p class="note">Avain tallennetaan vain tämän laitteen selaimeen.</p>
+
+    <label for="model">Malli</label>
+    <select id="model">
+      <option value="claude-haiku-5-5">Claude Haiku 5.5: edullisin, alle sentti tunnissa</option>
+      <option value="claude-sonnet-5-5">Claude Sonnet 5.5: parempi kieli, noin 10 senttiä tunnissa</option>
+      <option value="claude-opus-5-5">Claude Opus 5.5: paras, noin 20 senttiä tunnissa</option>
+    </select>
+
+    <label for="cuse">Clauden tarinat</label>
+    <select id="cuse">
+      <option value="kaikki">Kaikista kohteista</option>
+      <option value="nappi">Vain Kerro lähin kohde -napilla</option>
+    </select>
+    <p class="note">Hinnat ovat karkeita arvioita. Valmiit tarinat tallentuvat puhelimeen, eikä niistä makseta uudelleen.</p>
 
     <label for="tone">Kerronnan sävy</label>
     <select id="tone">
@@ -138,7 +152,7 @@ const store = {
 };
 
 // ---------- asetukset ----------
-const settings = ["src", "key", "tone", "topic", "radius", "rate", "voice", "sim"];
+const settings = ["src", "key", "model", "cuse", "tone", "topic", "radius", "rate", "voice", "sim"];
 for (const id of settings) {
   const saved = store.get(id, null);
   if (saved !== null && id !== "voice") $(id).value = saved;
@@ -250,31 +264,6 @@ function show(p) {
   $("now").append(h, s);
 }
 
-// ---------- Claude ----------
-const SCHEMA = {
-  type: "object",
-  properties: {
-    alue: { type: "string", description: "2–3 virkkeen johdanto alueeseen, johon ollaan saapumassa" },
-    kohteet: {
-      type: "array",
-      items: {
-        type: "object",
-        properties: {
-          nimi: { type: "string" },
-          paikkakunta: { type: "string" },
-          tyyppi: { type: "string", enum: ["historia", "maasto"] },
-          lat: { type: "number" },
-          lon: { type: "number" },
-          tarina: { type: "string" }
-        },
-        required: ["nimi", "paikkakunta", "tyyppi", "lat", "lon", "tarina"],
-        additionalProperties: false
-      }
-    }
-  },
-  required: ["alue", "kohteet"],
-  additionalProperties: false
-};
 
 const TONES = {
   tarinallinen: "Kerro rennosti ja tarinallisesti, kuin paikallinen opas joka tuntee seudun tarinat ja ihmiset.",
@@ -282,15 +271,15 @@ const TONES = {
   hauska: "Kerro hauskasti ja kevyesti niin, että myös lapset jaksavat kuunnella. Ei kuitenkaan keksittyjä faktoja."
 };
 
-const SYSTEM = `Olet suomenkielinen automatkan ääniopas. Kerrot matkustajille historiasta ja kulttuurista sen seudun kohteista, jonka läpi he ajavat.
-Tekstisi luetaan ääneen puhesynteesillä, joten:
-- kirjoita puhuttua, sujuvaa suomea; ei luetteloita, sulkeita, lyhenteitä eikä erikoismerkkejä
+// ---------- Claude ----------
+const SYSTEM = `Olet suomenkielinen automatkan ääniopas. Saat kohteesta tiedot, ja kirjoitat niistä tarinan, joka luetaan matkustajille ääneen.
+Tekstisi luetaan puhesynteesillä, joten:
+- kirjoita puhuttua, sujuvaa suomea; ei luetteloita, otsikoita, sulkeita, lyhenteitä eikä erikoismerkkejä
 - kirjoita vuosiluvut numeroina, mutta vältä pitkiä numerosarjoja
-- yksi tarina on 70–130 sanaa
-Kohteita on kahta tyyppiä.
-Maasto: vaarat, vuoret, tunturit, korkeat mäet ja kalliot, harjut, rotkot, kurut, kosket ja kansallismaisemat. Kerro korkeus, miten muoto on syntynyt (jääkausi, muinaiset vuoristot, kallioperä), mitä huipulta näkee ja mitä tarinoita tai nimistöä paikkaan liittyy. Anna koordinaatit huipulle. Koska ne näkyvät kauas, ne saavat olla enintään 20 km:n päässä tiestä.
-Historia: Valitse kohteita, joista on oikeasti kerrottavaa: kirkot, kartanot, linnat ja linnavuoret, taistelupaikat, muinaisjäännökset, vanhat kauppapaikat ja ruukit, merkittävien ihmisten syntysijat, kansallismaisemat ja paikalliset tarinat.
-Ota mukaan vain kohteita, joiden olemassaolosta ja sijainnista olet varma. Koordinaattien pitää osua kohteeseen noin 500 metrin tarkkuudella. Mieluummin vähemmän kohteita kuin yksikin keksitty. Jos et ole varma yksityiskohdasta, jätä se pois.`;
+- tarinan pituus on 60–110 sanaa
+- älä aloita kohteen nimellä, etäisyydellä tai suunnalla, koska ne kerrotaan juuri ennen tarinaa
+Käytä pohjana annettuja tietoja. Voit täydentää niitä vain yleisesti tunnetuilla tosiasioilla, joista olet varma. Älä keksi vuosilukuja, henkilöitä, tapahtumia tai tarinoita. Jos tietoja on vähän, kerro kohdetyypistä ja seudun luonnosta yleisellä tasolla.
+Vastaa pelkällä tarinatekstillä.`;
 
 let client = null, clientKey = "";
 function getClient() {
@@ -456,7 +445,7 @@ function nameText(x) {
 }
 
 const toldAbout = new Set();   // samaa tyyppikuvausta ei toisteta matkan aikana
-function aboutText(x) {
+function aboutText(x, mark = true) {
   x.laji = x.laji || x.paikkakunta;
   const n = x.nimi.toLowerCase();
   const kind = x.joki ? "joki" : /tunturi/.test(n) ? "tunturi" : /vaara/.test(n) && /huippu|mäki/.test(x.laji || "") ? "vaara" : x.laji;
@@ -466,7 +455,7 @@ function aboutText(x) {
   if (names) parts.push(names);
   if (lore) parts.push(lore[1]);
   const general = kind === "kylä" ? (x.lat >= 65.5 ? LAPPI_KYLA : "") : ABOUT[kind] || "";
-  if (general && !toldAbout.has(general)) { toldAbout.add(general); parts.push(general); }
+  if (general && !toldAbout.has(general)) { if (mark) toldAbout.add(general); parts.push(general); }
   return parts.join(" ");
 }
 // korkeusero tiehen ilmaisesta Open-Meteo-palvelusta
@@ -486,10 +475,50 @@ async function heightAbove(x, p) {
     return `Se kohoaa noin ${diff} metriä tien yläpuolelle.`;
   } catch { return ""; }
 }
-async function natureText(x, p) {
-  const extra = [await heightAbove(x, p)];
-  if (!x.wikiText && !x.claudeText) extra.push(aboutText(x));
-  return [x.tarina, ...extra].filter(Boolean).join(" ");
+// Claude kirjoittaa tarinan vasta, kun kohde on lähellä: maksat vain kuulemistasi tarinoista
+const useClaude = forButton => $("src").value === "claude" && !!$("key").value.trim() && ($("cuse").value === "kaikki" || forButton);
+const pending = new Map();
+const keyOf = x => x.id || "joki:" + x.nimi;
+const withTimeout = (pr, ms) => Promise.race([pr, new Promise(r => setTimeout(() => r(""), ms))]);
+function rewrite(x) {
+  const k = $("model").value + "|" + $("tone").value;
+  if (x.story && x.storyKey === k) return Promise.resolve(x.story);
+  const pk = keyOf(x) + "|" + k;
+  if (pending.has(pk)) return pending.get(pk);
+  const facts = [x.tarina, x.osm || x.joki ? aboutText(x, false) : ""].filter(Boolean).join(" ");
+  const ask = `Kohde: ${x.nimi}${x.laji || x.paikkakunta ? " (" + (x.laji || x.paikkakunta) + ")" : ""}${x.joki ? " (joki)" : ""}
+Sijainti: ${(x.lat ?? 0).toFixed(3)}, ${(x.lon ?? x.lines?.[0]?.[0]?.lon ?? 0).toFixed(3)}
+Tiedot: ${facts || "ei lisätietoja"}
+Sävy: ${TONES[$("tone").value]}`;
+  const pr = callClaude(ask).then(t => {
+    if (t) { x.story = t; x.storyKey = k; savePois(); }
+    return t;
+  }).catch(e => {
+    if (e instanceof Anthropic.AuthenticationError) err("API-avain ei kelpaa. Tarkista se asetuksista.");
+    return "";
+  }).finally(() => pending.delete(pk));
+  pending.set(pk, pr);
+  return pr;
+}
+async function callClaude(prompt) {
+  const model = $("model").value;
+  const params = { model, max_tokens: 16000, output_config: { effort: "low" }, system: SYSTEM, messages: [{ role: "user", content: prompt }] };
+  // Haikulle ei ole palvelinpuolen varamallia; muille se otetaan käyttöön
+  const res = model === "claude-haiku-5-5"
+    ? await getClient().messages.create(params)
+    : await getClient().beta.messages.create({ ...params, betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" });
+  if (res.stop_reason !== "end_turn") return "";
+  return res.content.filter(b => b.type === "text").map(b => b.text).join("").trim();
+}
+async function bodyText(x, p, forButton) {
+  const h = x.osm ? await heightAbove(x, p) : "";
+  if (useClaude(forButton)) {
+    const t = await withTimeout(rewrite(x), 15000);
+    if (t) return [t, h].filter(Boolean).join(" ");
+  }
+  if (x.joki) return x.tarina || aboutText(x);
+  if (x.osm) return [x.tarina, h, x.wikiText ? "" : aboutText(x)].filter(Boolean).join(" ");
+  return x.tarina;
 }
 
 // luontokohteiden tyypit OpenStreetMapissa ja niiden suomenkieliset nimet
@@ -568,42 +597,12 @@ async function fetchNature(center) {
     }
     if (fresh.length) await riverTexts(fresh);
     savePois();
-    if ($("src").value === "claude" && $("key").value.trim()) claudeNature(center);
     render();
   } catch {
     // luontohaku on lisäominaisuus: virhe ei saa pysäyttää muuta opasta
   } finally {
     riversBusy = false;
   }
-}
-async function claudeNature(center) {
-  const list = pois.filter(x => x.osm && !x.wikiText && !x.claudeText && !x.told && dist(x, center) < 20000).slice(0, 12);
-  if (!list.length) return;
-  try {
-    const res = await getClient().beta.messages.create({
-      model: "claude-opus-5-5",
-      max_tokens: 16000,
-      betas: ["server-side-fallback-2026-07-01"],
-      fallbacks: "default",
-      output_config: { effort: "low", format: { type: "json_schema", schema: {
-        type: "object", additionalProperties: false, required: ["kohteet"],
-        properties: { kohteet: { type: "array", items: { type: "object", additionalProperties: false, required: ["id", "tarina"],
-          properties: { id: { type: "string" }, tarina: { type: "string" } } } } }
-      } } },
-      system: SYSTEM,
-      messages: [{ role: "user", content: `Kirjoita jokaisesta alla olevasta luontokohteesta 50–90 sanan kerronta ääneen luettavaksi. Kerro, mitä tiedät juuri tästä kohteesta. Jos et tunne kohdetta, kerro sen tyypin synnystä ja seudun maisemasta ja kallioperästä yleisellä tasolla, äläkä keksi kohteelle omaa historiaa.
-Sävy: ${TONES[$("tone").value]}
-Kohteet:
-${list.map(x => `${x.id}: ${x.nimi}, ${x.laji}${x.ele ? ", korkeus " + Math.round(x.ele) + " m" : ""}, ${x.lat.toFixed(4)}, ${x.lon.toFixed(4)}`).join("\n")}` }]
-    });
-    if (res.stop_reason !== "end_turn") return;
-    const data = JSON.parse(res.content.filter(b => b.type === "text").map(b => b.text).join(""));
-    for (const k of data.kohteet || []) {
-      const x = list.find(y => y.id === k.id);
-      if (x && k.tarina) { x.tarina = (x.ele ? x.perus + " " : "") + k.tarina; x.claudeText = true; x.lahde = "OpenStreetMap ja Claude"; }
-    }
-    savePois();
-  } catch {}
 }
 
 async function riverTexts(list) {
@@ -636,36 +635,11 @@ async function fetchArea(here, centerOverride) {
   lastFetchAt = { lat: here.lat, lon: here.lon };
   const moving = here.heading != null && here.speed > 4;
   const center = centerOverride || (moving ? project(here, here.heading, 10000) : here);
-  const known = pois.filter(p => dist(p, center) < 40000).map(p => p.nimi);
   if ($("topic").value !== "historia") fetchNature(center);
-
-  const ask = `Sijainti nyt: ${here.lat.toFixed(4)}, ${here.lon.toFixed(4)}.
-${moving ? `Auto ajaa suuntaan ${compass(here.heading)} (${Math.round(here.heading)} astetta) noin ${Math.round(here.speed * 3.6)} km/h.` : "Auto seisoo tai suunta ei ole tiedossa."}
-Etsi 4–8 kohdetta (${{molemmat: "sekä historia- että maastokohteita, erityisesti vaaroja ja vuoria", historia: "vain historia- ja kulttuurikohteita", maasto: "vain maastokohteita, erityisesti vaaroja, vuoria ja tuntureita"}[$("topic").value]}), jotka ovat enintään 15 km:n päässä pisteestä ${center.lat.toFixed(4)}, ${center.lon.toFixed(4)}${moving ? " eli ajosuunnassa edessäpäin" : ""}. Painota kohteita, jotka ovat lähellä todennäköistä ajoreittiä.
-${known.length ? `Näistä on jo kerrottu, älä toista niitä: ${known.join(", ")}.` : ""}
-Sävy: ${TONES[$("tone").value]}
-Kirjoita myös lyhyt johdanto seutuun, johon ollaan tulossa.`;
 
   status("Haetaan tarinoita edessä olevalta seudulta…");
   try {
-    let data;
-    if ($("src").value === "wiki") {
-      data = { alue: "", kohteet: await fetchWiki(here, center) };
-    } else {
-    const res = await getClient().beta.messages.create({
-      model: "claude-opus-5-5",
-      max_tokens: 16000,
-      betas: ["server-side-fallback-2026-07-01"],
-      fallbacks: "default",
-      output_config: { effort: "medium", format: { type: "json_schema", schema: SCHEMA } },
-      system: SYSTEM,
-      messages: [{ role: "user", content: ask }]
-    });
-    if (res.stop_reason === "refusal") throw new Error("Malli kieltäytyi vastaamasta tähän pyyntöön.");
-    if (res.stop_reason === "max_tokens") throw new Error("Vastaus katkesi kesken. Yritetään uudelleen myöhemmin.");
-    const text = res.content.filter(b => b.type === "text").map(b => b.text).join("");
-    data = JSON.parse(text);
-    }
+    const data = { kohteet: await fetchWiki(here, center) };
     let added = 0;
     for (const k of data.kohteet || []) {
       if (!topicOk(k.tyyppi)) continue;
@@ -676,7 +650,6 @@ Kirjoita myös lyhyt johdanto seutuun, johon ollaan tulossa.`;
     }
     savePois();
     err("");
-    if (data.alue && running) enqueue(data.alue);
     status(added ? `Löytyi ${added} uutta kohdetta. Ajetaan.` : "Ei uusia kohteita tältä suunnalta. Ajetaan.");
   } catch (e) {
     lastFetchAt = null;        // salli uusi yritys
@@ -703,7 +676,7 @@ function onPosition(p) {
 
   // kerro lähellä olevista
   const radius = +$("radius").value;
-  const reach = x => x.tyyppi === "maasto" && (!x.osm || x.wikiText || x.claudeText || ["huippu", "harju tai selänne", "näköalapaikka", "kansallispuisto"].includes(x.laji)) ? Math.max(radius, 5000) : radius;
+  const reach = x => x.tyyppi === "maasto" && (!x.osm || x.wikiText || ["huippu", "harju tai selänne", "näköalapaikka", "kansallispuisto"].includes(x.laji)) ? Math.max(radius, 5000) : radius;
   const near = pois.filter(x => !x.told && topicOk(x.tyyppi) && dist(p, x) < reach(x)).sort((a, b) => dist(p, a) - dist(p, b));
   for (const x of near) {
     x.told = true;
@@ -712,16 +685,20 @@ function onPosition(p) {
       ? [side(p, x), kmText(d)].filter(Boolean).join(" ") + ": " + x.nimi + ". "
       : [x.nimi, x.paikkakunta].filter(Boolean).join(", ") + ". ";
     const head = intro.charAt(0).toUpperCase() + intro.slice(1);
-    enqueue(x.osm ? natureText(x, p).then(t => head + t) : head + x.tarina, x);
+    enqueue(bodyText(x, p).then(t => head + t), x);
   }
   if (near.length) savePois();
+  if (useClaude(false)) {
+    for (const x of pois) if (!x.told && topicOk(x.tyyppi) && dist(p, x) < reach(x) + 3000) rewrite(x);
+    for (const r of rivers.values()) if (!r.told && riverDist(p, r) < 3000) rewrite(r);
+  }
 
   // joet: kerro, kun tie kulkee joen kohdalla
   if ($("topic").value !== "historia") {
     for (const r of rivers.values()) {
       if (r.told || riverDist(p, r) > 400) continue;
       r.told = true;
-      enqueue(`Tässä virtaa ${r.nimi}. ` + (r.tarina || aboutText(r)), r);
+      enqueue(bodyText(r, p).then(t => `Tässä virtaa ${r.nimi}. ` + t), r);
     }
   }
 
@@ -973,7 +950,7 @@ $("nearest").addEventListener("click", async () => {
     const head = x.joki && d < 400
       ? `Tässä virtaa ${x.nimi}. `
       : `Lähin kohde on ${x.nimi}, ${kmText(d)}${dir ? " " + dir : ""}. `;
-    const body = x.joki ? Promise.resolve(x.tarina || aboutText(x)) : x.osm ? natureText(x, p) : Promise.resolve(x.tarina);
+    const body = bodyText(x, p, true);
     enqueue(body.then(t => head + t), x);
     render();
   } catch (e) {
