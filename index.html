@@ -1,0 +1,455 @@
+<!DOCTYPE html>
+<html lang="fi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#0f1a14">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Matkaopas</title>
+<style>
+:root{--bg:#0f1a14;--panel:#17261d;--ink:#eef3ea;--dim:#9fb3a4;--acc:#f2b33d;--stop:#e0614f;--line:#2a3d31}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;min-height:100vh;display:flex;flex-direction:column}
+header{padding:18px 18px 0;display:flex;justify-content:space-between;align-items:center;gap:12px}
+h1{font-size:28px;line-height:1.05;margin:0;letter-spacing:-.01em}
+h1 span{color:var(--acc)}
+main{flex:1;display:flex;flex-direction:column;gap:16px;padding:18px;max-width:720px;width:100%;margin:0 auto}
+button,select,input{font:inherit;color:inherit}
+button{border:0;border-radius:14px;cursor:pointer;min-height:48px;padding:0 18px;background:var(--panel)}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+#go{min-height:34vh;font-size:34px;font-weight:700;background:var(--acc);color:#1d1606;border-radius:24px}
+#go.on{background:var(--stop);color:#fff}
+#status{font-size:20px;font-weight:600}
+#now{background:var(--panel);border-radius:18px;padding:16px 18px;min-height:120px}
+#now h2{margin:0 0 6px;font-size:22px;line-height:1.15}
+#now p{margin:0;color:var(--dim)}
+.row{display:flex;gap:10px;flex-wrap:wrap}
+.row button{flex:1}
+#list{list-style:none;margin:0;padding:0;display:grid;gap:6px}
+#list li{display:flex;justify-content:space-between;gap:10px;padding:10px 14px;background:var(--panel);border-radius:12px;font-size:15px}
+#list li.done{opacity:.5}
+#list b{font-weight:600}
+#list small{color:var(--dim);white-space:nowrap}
+details{background:var(--panel);border-radius:16px;padding:4px 16px}
+summary{cursor:pointer;padding:12px 0;font-weight:600}
+label{display:block;margin:10px 0 4px;color:var(--dim);font-size:15px}
+input,select{width:100%;min-height:46px;border-radius:10px;border:1px solid var(--line);background:var(--bg);padding:0 12px;font-size:16px}
+.note{color:var(--dim);font-size:14px}
+#err{color:#ffb4a8;font-size:15px}
+#err:empty{display:none}
+.hid{display:none}
+</style>
+</head>
+<body>
+<header>
+  <h1>Matka<span>opas</span></h1>
+  <span class="note" id="gps">GPS: –</span>
+</header>
+<main>
+  <button id="go">Aloita matka</button>
+  <div id="status">Paina nappia, kun lähdet ajamaan.</div>
+  <div id="err" role="alert"></div>
+
+  <section id="now" aria-live="polite">
+    <h2>Ei vielä kerrottavaa</h2>
+    <p>Kun lähestyt historiallista tai kulttuurikohdetta, opas kertoo siitä ääneen.</p>
+  </section>
+
+  <div class="row">
+    <button id="skip">Ohita</button>
+    <button id="again">Toista</button>
+  </div>
+
+  <section>
+    <p class="note" id="listhead">Tulevat kohteet</p>
+    <ul id="list"></ul>
+  </section>
+
+  <details id="settings">
+    <summary>Asetukset</summary>
+    <label for="key">Anthropic API -avain</label>
+    <input id="key" type="password" autocomplete="off" placeholder="sk-ant-…">
+    <p class="note">Avain tallennetaan vain tämän laitteen selaimeen.</p>
+
+    <label for="tone">Kerronnan sävy</label>
+    <select id="tone">
+      <option value="tarinallinen">Tarinallinen paikallisopas</option>
+      <option value="asiallinen">Asiallinen ja tietopitoinen</option>
+      <option value="hauska">Hauska ja kevyt, sopii lapsille</option>
+    </select>
+
+    <label for="radius">Kerro kohteesta, kun etäisyys on alle</label>
+    <select id="radius">
+      <option value="1000">1 km</option>
+      <option value="2000" selected>2 km</option>
+      <option value="3000">3 km</option>
+    </select>
+
+    <label for="rate">Puhenopeus</label>
+    <select id="rate">
+      <option value="0.9">Hidas</option>
+      <option value="1" selected>Normaali</option>
+      <option value="1.15">Nopea</option>
+    </select>
+
+    <label for="voice">Ääni</label>
+    <select id="voice"></select>
+
+    <label for="sim">Testitila (ilman autoa)</label>
+    <select id="sim">
+      <option value="">Pois, käytä oikeaa GPS:ää</option>
+      <option value="hml-tre">Simuloi ajo Hämeenlinna → Tampere</option>
+      <option value="hki-porvoo">Simuloi ajo Helsinki → Porvoo</option>
+      <option value="tku-naantali">Simuloi ajo Turku → Naantali</option>
+    </select>
+    <p class="note">Testitilassa auto etenee nopeutetusti, noin 250 m sekunnissa.</p>
+    <p><button id="clear" type="button">Tyhjennä kertomusten välimuisti</button></p>
+  </details>
+</main>
+
+<script type="module">
+import Anthropic from "https://cdn.jsdelivr.net/npm/@anthropic-ai/sdk@1.14.0/+esm";
+
+const $ = id => document.getElementById(id);
+const store = {
+  get(k, d) { try { const v = localStorage.getItem("mo:" + k); return v === null ? d : JSON.parse(v); } catch { return d; } },
+  set(k, v) { try { localStorage.setItem("mo:" + k, JSON.stringify(v)); } catch {} }
+};
+
+// ---------- asetukset ----------
+const settings = ["key", "tone", "radius", "rate", "voice", "sim"];
+for (const id of settings) {
+  const saved = store.get(id, null);
+  if (saved !== null && id !== "voice") $(id).value = saved;
+  $(id).addEventListener("change", () => store.set(id, $(id).value));
+}
+if (!$("key").value) $("settings").open = true;
+
+// ---------- tila ----------
+let running = false;
+let pos = null;              // {lat, lon, heading, speed}
+let lastFetchAt = null;      // {lat, lon}
+let fetching = false;
+let watchId = null, simTimer = null, wakeLock = null;
+let pois = store.get("pois", []);       // {id, nimi, paikkakunta, lat, lon, tarina, told}
+let lastTold = null;
+
+const R = 6371000;
+const rad = d => d * Math.PI / 180;
+function dist(a, b) {
+  const dLat = rad(b.lat - a.lat), dLon = rad(b.lon - a.lon);
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(dLon / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(h));
+}
+function bearing(a, b) {
+  const y = Math.sin(rad(b.lon - a.lon)) * Math.cos(rad(b.lat));
+  const x = Math.cos(rad(a.lat)) * Math.sin(rad(b.lat)) - Math.sin(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.cos(rad(b.lon - a.lon));
+  return (Math.atan2(y, x) * 180 / Math.PI + 360) % 360;
+}
+function project(p, brg, m) {
+  const d = m / R, t = rad(brg), la = rad(p.lat), lo = rad(p.lon);
+  const la2 = Math.asin(Math.sin(la) * Math.cos(d) + Math.cos(la) * Math.sin(d) * Math.cos(t));
+  const lo2 = lo + Math.atan2(Math.sin(t) * Math.sin(d) * Math.cos(la), Math.cos(d) - Math.sin(la) * Math.sin(la2));
+  return { lat: la2 * 180 / Math.PI, lon: lo2 * 180 / Math.PI };
+}
+const compass = b => ["pohjoiseen", "koilliseen", "itään", "kaakkoon", "etelään", "lounaaseen", "länteen", "luoteeseen"][Math.round(b / 45) % 8];
+
+function status(t) { $("status").textContent = t; }
+function err(t) { $("err").textContent = t || ""; }
+function savePois() { store.set("pois", pois.slice(-200)); }
+
+// ---------- puhe ----------
+let voices = [];
+function loadVoices() {
+  voices = speechSynthesis.getVoices().filter(v => v.lang && v.lang.toLowerCase().startsWith("fi"));
+  const sel = $("voice"), want = store.get("voice", "");
+  sel.innerHTML = "";
+  if (!voices.length) { const o = document.createElement("option"); o.value = ""; o.textContent = "Laitteen oletusääni"; sel.append(o); return; }
+  for (const v of voices) { const o = document.createElement("option"); o.value = v.name; o.textContent = v.name; sel.append(o); }
+  if (voices.some(v => v.name === want)) sel.value = want;
+}
+loadVoices();
+speechSynthesis.onvoiceschanged = loadVoices;
+
+const queue = [];
+let speaking = false;
+let skipN = 0;
+function sentences(text) { return text.match(/[^.!?]+[.!?]*\s*/g) || [text]; }
+function say(text) {
+  return new Promise(resolve => {
+    const parts = sentences(text);
+    const mine = skipN;
+    let i = 0;
+    const next = () => {
+      if (i >= parts.length || !running || mine !== skipN) return resolve();
+      const u = new SpeechSynthesisUtterance(parts[i++].trim());
+      u.lang = "fi-FI";
+      u.rate = +$("rate").value;
+      const v = voices.find(v => v.name === $("voice").value) || voices[0];
+      if (v) u.voice = v;
+      // varmistus: osa selaimista jättää onend-tapahtuman joskus laukaisematta
+      let done = false;
+      const fin = () => { if (done) return; done = true; clearTimeout(guard); next(); };
+      const guard = setTimeout(fin, 4000 + u.text.length * 110 / u.rate);
+      u.onend = fin;
+      u.onerror = fin;
+      speechSynthesis.speak(u);
+    };
+    next();
+  });
+}
+async function pump() {
+  if (speaking) return;
+  speaking = true;
+  while (queue.length && running) {
+    const item = queue.shift();
+    if (item.poi) show(item.poi);
+    await say(item.text);
+  }
+  speaking = false;
+}
+function enqueue(text, poi) { queue.push({ text, poi }); pump(); }
+
+function show(p) {
+  lastTold = p;
+  $("now").innerHTML = "";
+  const h = document.createElement("h2");
+  h.textContent = p.nimi;
+  const s = document.createElement("p");
+  s.textContent = p.paikkakunta;
+  $("now").append(h, s);
+}
+
+// ---------- Claude ----------
+const SCHEMA = {
+  type: "object",
+  properties: {
+    alue: { type: "string", description: "2–3 virkkeen johdanto alueeseen, johon ollaan saapumassa" },
+    kohteet: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          nimi: { type: "string" },
+          paikkakunta: { type: "string" },
+          lat: { type: "number" },
+          lon: { type: "number" },
+          tarina: { type: "string" }
+        },
+        required: ["nimi", "paikkakunta", "lat", "lon", "tarina"],
+        additionalProperties: false
+      }
+    }
+  },
+  required: ["alue", "kohteet"],
+  additionalProperties: false
+};
+
+const TONES = {
+  tarinallinen: "Kerro rennosti ja tarinallisesti, kuin paikallinen opas joka tuntee seudun tarinat ja ihmiset.",
+  asiallinen: "Kerro asiallisesti ja tietopitoisesti: vuosiluvut, henkilöt ja merkitys selkeästi.",
+  hauska: "Kerro hauskasti ja kevyesti niin, että myös lapset jaksavat kuunnella. Ei kuitenkaan keksittyjä faktoja."
+};
+
+const SYSTEM = `Olet suomenkielinen automatkan ääniopas. Kerrot matkustajille historiasta ja kulttuurista sen seudun kohteista, jonka läpi he ajavat.
+Tekstisi luetaan ääneen puhesynteesillä, joten:
+- kirjoita puhuttua, sujuvaa suomea; ei luetteloita, sulkeita, lyhenteitä eikä erikoismerkkejä
+- kirjoita vuosiluvut numeroina, mutta vältä pitkiä numerosarjoja
+- yksi tarina on 70–130 sanaa
+Valitse kohteita, joista on oikeasti kerrottavaa: kirkot, kartanot, linnat ja linnavuoret, taistelupaikat, muinaisjäännökset, vanhat kauppapaikat ja ruukit, merkittävien ihmisten syntysijat, kansallismaisemat ja paikalliset tarinat.
+Ota mukaan vain kohteita, joiden olemassaolosta ja sijainnista olet varma. Koordinaattien pitää osua kohteeseen noin 500 metrin tarkkuudella. Mieluummin vähemmän kohteita kuin yksikin keksitty. Jos et ole varma yksityiskohdasta, jätä se pois.`;
+
+let client = null, clientKey = "";
+function getClient() {
+  const key = $("key").value.trim();
+  if (!key) throw new Error("Lisää Anthropic API -avain asetuksiin.");
+  if (!client || key !== clientKey) {
+    client = new Anthropic({ apiKey: key, dangerouslyAllowBrowser: true });
+    clientKey = key;
+  }
+  return client;
+}
+
+async function fetchArea(here) {
+  if (fetching) return;
+  fetching = true;
+  lastFetchAt = { lat: here.lat, lon: here.lon };
+  const moving = here.heading != null && here.speed > 4;
+  const center = moving ? project(here, here.heading, 10000) : here;
+  const known = pois.filter(p => dist(p, center) < 40000).map(p => p.nimi);
+
+  const ask = `Sijainti nyt: ${here.lat.toFixed(4)}, ${here.lon.toFixed(4)}.
+${moving ? `Auto ajaa suuntaan ${compass(here.heading)} (${Math.round(here.heading)} astetta) noin ${Math.round(here.speed * 3.6)} km/h.` : "Auto seisoo tai suunta ei ole tiedossa."}
+Etsi 4–8 historia- tai kulttuurikohdetta, jotka ovat enintään 15 km:n päässä pisteestä ${center.lat.toFixed(4)}, ${center.lon.toFixed(4)}${moving ? " eli ajosuunnassa edessäpäin" : ""}. Painota kohteita, jotka ovat lähellä todennäköistä ajoreittiä.
+${known.length ? `Näistä on jo kerrottu, älä toista niitä: ${known.join(", ")}.` : ""}
+Sävy: ${TONES[$("tone").value]}
+Kirjoita myös lyhyt johdanto seutuun, johon ollaan tulossa.`;
+
+  status("Haetaan tarinoita edessä olevalta seudulta…");
+  try {
+    const res = await getClient().beta.messages.create({
+      model: "claude-opus-5-5",
+      max_tokens: 16000,
+      betas: ["server-side-fallback-2026-07-01"],
+      fallbacks: "default",
+      output_config: { effort: "medium", format: { type: "json_schema", schema: SCHEMA } },
+      system: SYSTEM,
+      messages: [{ role: "user", content: ask }]
+    });
+    if (res.stop_reason === "refusal") throw new Error("Malli kieltäytyi vastaamasta tähän pyyntöön.");
+    if (res.stop_reason === "max_tokens") throw new Error("Vastaus katkesi kesken. Yritetään uudelleen myöhemmin.");
+    const text = res.content.filter(b => b.type === "text").map(b => b.text).join("");
+    const data = JSON.parse(text);
+    let added = 0;
+    for (const k of data.kohteet || []) {
+      if (!isFinite(k.lat) || !isFinite(k.lon)) continue;
+      if (pois.some(p => p.nimi === k.nimi || dist(p, k) < 150)) continue;
+      pois.push({ ...k, id: Date.now() + "-" + added, told: false });
+      added++;
+    }
+    savePois();
+    err("");
+    if (data.alue && running) enqueue(data.alue);
+    status(added ? `Löytyi ${added} uutta kohdetta. Ajetaan.` : "Ei uusia kohteita tältä suunnalta. Ajetaan.");
+  } catch (e) {
+    lastFetchAt = null;        // salli uusi yritys
+    if (e instanceof Anthropic.AuthenticationError) err("API-avain ei kelpaa. Tarkista se asetuksista.");
+    else if (e instanceof Anthropic.RateLimitError) err("Liikaa pyyntöjä juuri nyt. Yritetään hetken päästä uudelleen.");
+    else if (e instanceof Anthropic.APIConnectionError) err("Ei verkkoyhteyttä. Yritetään, kun yhteys palaa.");
+    else if (e instanceof Anthropic.APIError) err("Palvelu vastasi virheellä: " + e.message);
+    else err(e.message || String(e));
+    status("Tarinoiden haku epäonnistui.");
+    retryAfter = Date.now() + 30000;
+  } finally {
+    fetching = false;
+    render();
+  }
+}
+let retryAfter = 0;
+
+// ---------- pääsilmukka ----------
+function onPosition(p) {
+  pos = p;
+  $("gps").textContent = `GPS: ${p.lat.toFixed(4)}, ${p.lon.toFixed(4)}${p.speed ? " · " + Math.round(p.speed * 3.6) + " km/h" : ""}`;
+  if (!running) return;
+
+  // kerro lähellä olevista
+  const radius = +$("radius").value;
+  const near = pois.filter(x => !x.told && dist(p, x) < radius).sort((a, b) => dist(p, a) - dist(p, b));
+  for (const x of near) {
+    x.told = true;
+    enqueue(`${x.nimi}, ${x.paikkakunta}. ${x.tarina}`, x);
+  }
+  if (near.length) savePois();
+
+  // ennakkohaku: uusi haku, kun on ajettu 12 km tai edessä on vähän kohteita
+  const ahead = pois.filter(x => !x.told && dist(p, x) < 25000).length;
+  const moved = lastFetchAt ? dist(p, lastFetchAt) : Infinity;
+  if (!fetching && Date.now() > retryAfter && (moved > 12000 || (ahead < 2 && moved > 4000))) fetchArea(p);
+  render();
+}
+
+function render() {
+  const ul = $("list");
+  ul.innerHTML = "";
+  if (!pos) return;
+  const items = pois
+    .map(x => ({ x, d: dist(pos, x) }))
+    .filter(o => o.d < 30000)
+    .sort((a, b) => a.x.told - b.x.told || a.d - b.d)
+    .slice(0, 8);
+  $("listhead").textContent = items.length ? "Kohteet lähistöllä" : "Tulevat kohteet";
+  for (const { x, d } of items) {
+    const li = document.createElement("li");
+    if (x.told) li.className = "done";
+    const b = document.createElement("b"); b.textContent = x.nimi;
+    const s = document.createElement("small"); s.textContent = x.told ? "kerrottu" : (d / 1000).toFixed(1) + " km";
+    li.append(b, s);
+    ul.append(li);
+  }
+}
+
+// ---------- GPS ja simulointi ----------
+const ROUTES = {
+  "hml-tre": [[60.9959, 24.4643], [61.0835, 24.3263], [61.2052, 24.1600], [61.3240, 23.9870], [61.4978, 23.7610]],
+  "hki-porvoo": [[60.1699, 24.9384], [60.2290, 25.1300], [60.2950, 25.3900], [60.3480, 25.5700], [60.3932, 25.6650]],
+  "tku-naantali": [[60.4518, 22.2666], [60.4650, 22.1800], [60.4680, 22.0250]]
+};
+function startSim(route) {
+  const pts = ROUTES[route].map(([lat, lon]) => ({ lat, lon }));
+  let seg = 0, cur = { ...pts[0] };
+  const step = 250;
+  const tick = () => {
+    if (seg >= pts.length - 1) { status("Simuloitu matka perillä."); stopSim(); return; }
+    const target = pts[seg + 1], h = bearing(cur, target), left = dist(cur, target);
+    if (left <= step) { cur = { ...target }; seg++; }
+    else cur = project(cur, h, step);
+    onPosition({ ...cur, heading: h, speed: 25 });
+  };
+  tick();
+  simTimer = setInterval(tick, 1000);
+}
+function stopSim() { clearInterval(simTimer); simTimer = null; }
+
+function startGps() {
+  if (!("geolocation" in navigator)) { err("Tämä selain ei tue sijaintia."); return; }
+  let prev = null;
+  watchId = navigator.geolocation.watchPosition(g => {
+    const c = g.coords, here = { lat: c.latitude, lon: c.longitude };
+    let heading = Number.isFinite(c.heading) ? c.heading : null;
+    let speed = Number.isFinite(c.speed) ? c.speed : 0;
+    if (heading === null && prev && dist(prev, here) > 30) heading = bearing(prev, here);
+    if (!prev || dist(prev, here) > 30) prev = here;
+    onPosition({ ...here, heading, speed });
+  }, e => {
+    err(e.code === 1 ? "Sijaintilupa evättiin. Salli sijainti selaimen asetuksista." : "Sijaintia ei saada: " + e.message);
+  }, { enableHighAccuracy: true, maximumAge: 5000, timeout: 30000 });
+}
+
+async function keepAwake() {
+  try { if ("wakeLock" in navigator) wakeLock = await navigator.wakeLock.request("screen"); } catch {}
+}
+document.addEventListener("visibilitychange", () => { if (running && document.visibilityState === "visible") keepAwake(); });
+
+// ---------- napit ----------
+$("go").addEventListener("click", () => {
+  if (running) return stop();
+  try { getClient(); } catch (e) { err(e.message); $("settings").open = true; $("key").focus(); return; }
+  running = true;
+  err("");
+  $("go").textContent = "Lopeta";
+  $("go").classList.add("on");
+  // iOS: puhe pitää avata käyttäjän painalluksesta
+  speechSynthesis.cancel();
+  enqueue("Matkaopas on päällä. Kerron, kun lähestymme kiinnostavia paikkoja.");
+  keepAwake();
+  lastFetchAt = null;
+  status("Haetaan sijaintia…");
+  const sim = $("sim").value;
+  sim ? startSim(sim) : startGps();
+});
+
+function stop() {
+  running = false;
+  queue.length = 0;
+  speechSynthesis.cancel();
+  if (watchId !== null) navigator.geolocation.clearWatch(watchId);
+  watchId = null;
+  stopSim();
+  wakeLock?.release?.().catch(() => {});
+  wakeLock = null;
+  $("go").textContent = "Aloita matka";
+  $("go").classList.remove("on");
+  status("Matka pysäytetty.");
+}
+
+$("skip").addEventListener("click", () => { skipN++; speechSynthesis.cancel(); });
+$("again").addEventListener("click", () => {
+  if (!lastTold) return;
+  if (!running) { status("Käynnistä matka ensin."); return; }
+  enqueue(`${lastTold.nimi}. ${lastTold.tarina}`, lastTold);
+});
+$("clear").addEventListener("click", () => { pois = []; savePois(); lastFetchAt = null; render(); status("Välimuisti tyhjennetty."); });
+</script>
+</body>
+</html>
