@@ -28,8 +28,10 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 .row{display:flex;gap:10px;flex-wrap:wrap}
 .row button{flex:1}
 #list{list-style:none;margin:0;padding:0;display:grid;gap:6px}
-#list li{display:flex;justify-content:space-between;gap:10px;padding:10px 14px;background:var(--panel);border-radius:12px;font-size:15px}
-#list li.done{opacity:.5}
+#list button{width:100%;display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 14px;min-height:52px;background:var(--panel);border-radius:12px;font-size:16px;text-align:left}
+#list button:active{background:var(--line)}
+#list button.done{opacity:.55}
+#list button.playing{outline:2px solid var(--acc)}
 #list b{font-weight:600}
 #list small{color:var(--dim);white-space:nowrap}
 details{background:var(--panel);border-radius:16px;padding:4px 16px}
@@ -66,6 +68,7 @@ input,select{width:100%;min-height:46px;border-radius:10px;border:1px solid var(
 
   <section>
     <p class="note" id="listhead">Tulevat kohteet</p>
+    <p class="note hid" id="listhint">Kosketa kohdetta, niin opas kertoo siitä heti.</p>
     <ul id="list"></ul>
   </section>
 
@@ -256,6 +259,8 @@ function enqueue(text, poi) { queue.push({ text, poi }); pump(); }
 
 function show(p) {
   lastTold = p;
+  listSig = "";
+  if (typeof render === "function") render();
   $("now").innerHTML = "";
   const h = document.createElement("h2");
   h.textContent = p.nimi;
@@ -712,10 +717,10 @@ function onPosition(p) {
   render();
 }
 
+let listSig = "";
 function render() {
   const ul = $("list");
-  ul.innerHTML = "";
-  if (!pos) return;
+  if (!pos) { ul.innerHTML = ""; listSig = ""; return; }
   const riverItems = $("topic").value === "historia" ? [] : [...rivers.values()].map(x => ({ x, d: riverDist(pos, x) }));
   const items = pois
     .map(x => ({ x, d: dist(pos, x) }))
@@ -724,12 +729,27 @@ function render() {
     .sort((a, b) => a.x.told - b.x.told || a.d - b.d)
     .slice(0, 8);
   $("listhead").textContent = items.length ? "Kohteet lähistöllä" : "Tulevat kohteet";
+  $("listhint").classList.toggle("hid", !items.length);
+  const label = (x, d) => x.told ? "kerrottu · toista" : (x.joki ? "joki · " : x.tyyppi === "maasto" ? "maasto · " : "") + (d / 1000).toFixed(1) + " km";
+  const sig = items.map(o => keyOf(o.x) + (o.x.told ? "+" : "")).join("|");
+  if (sig === listSig) {
+    // sama lista: päivitetään vain etäisyydet
+    [...ul.querySelectorAll("small")].forEach((el, n) => { if (items[n]) el.textContent = label(items[n].x, items[n].d); });
+    return;
+  }
+  listSig = sig;
+  ul.innerHTML = "";
   for (const { x, d } of items) {
     const li = document.createElement("li");
-    if (x.told) li.className = "done";
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.dataset.key = keyOf(x);
+    if (x.told) btn.className = "done";
+    if (lastTold && keyOf(lastTold) === keyOf(x)) btn.classList.add("playing");
     const b = document.createElement("b"); b.textContent = x.nimi;
-    const s = document.createElement("small"); s.textContent = x.told ? "kerrottu" : (x.joki ? "joki · " : x.tyyppi === "maasto" ? "maasto · " : "") + (d / 1000).toFixed(1) + " km";
-    li.append(b, s);
+    const sm = document.createElement("small"); sm.textContent = label(x, d);
+    btn.append(b, sm);
+    li.append(btn);
     ul.append(li);
   }
 }
@@ -914,14 +934,40 @@ function candidates(p) {
 let lastAreaFetch = null;
 const until = async (cond, ms) => { const end = Date.now() + ms; while (!cond() && Date.now() < end) await new Promise(r => setTimeout(r, 300)); };
 
-$("nearest").addEventListener("click", async () => {
-  const btn = $("nearest");
-  if (btn.disabled) return;
-  // keskeytä meneillään oleva puhe ja jono
+function interrupt() {
   manual = true;
   queue.length = 0;
   skipN++;
   speechSynthesis.cancel();
+}
+function tellNow(x, p, lead) {
+  const d = x.joki ? riverDist(p, x) : dist(p, x);
+  x.told = true;
+  savePois();
+  const dir = p.heading != null ? side(p, x).toLowerCase() : where(bearing(p, x.joki ? x.lines[0][0] : x));
+  const head = x.joki && d < 400
+    ? `Tässä virtaa ${x.nimi}. `
+    : `${lead}${x.nimi}, ${kmText(d)}${dir ? " " + dir : ""}. `;
+  enqueue(bodyText(x, p, true).then(t => head + t), x);
+  listSig = "";
+  render();
+}
+
+$("list").addEventListener("click", e => {
+  const btn = e.target.closest("button[data-key]");
+  if (!btn || !pos) return;
+  const k = btn.dataset.key;
+  const x = pois.find(o => keyOf(o) === k) || [...rivers.values()].find(r => keyOf(r) === k);
+  if (!x) return;
+  err("");
+  interrupt();
+  tellNow(x, pos, "");
+});
+
+$("nearest").addEventListener("click", async () => {
+  const btn = $("nearest");
+  if (btn.disabled) return;
+  interrupt();
   btn.disabled = true;
   btn.textContent = "Haetaan lähintä kohdetta…";
   err("");
@@ -943,16 +989,7 @@ $("nearest").addEventListener("click", async () => {
       if (!(await tellFiller(p))) enqueue(pois.length || rivers.size ? "Kaikista lähiseudun kohteista on jo kerrottu." : "Lähistöltä ei löytynyt kohteita. Kokeile hetken päästä uudelleen.");
       return;
     }
-    const { x, d } = best;
-    x.told = true;
-    savePois();
-    const dir = p.heading != null ? side(p, x).toLowerCase() : where(bearing(p, x.joki ? x.lines[0][0] : x));
-    const head = x.joki && d < 400
-      ? `Tässä virtaa ${x.nimi}. `
-      : `Lähin kohde on ${x.nimi}, ${kmText(d)}${dir ? " " + dir : ""}. `;
-    const body = bodyText(x, p, true);
-    enqueue(body.then(t => head + t), x);
-    render();
+    tellNow(best.x, p, "Lähin kohde on ");
   } catch (e) {
     manual = false;
     err(e.message || String(e));
