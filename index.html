@@ -36,6 +36,10 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 #list small{color:var(--dim);white-space:nowrap}
 details{background:var(--panel);border-radius:16px;padding:4px 16px}
 summary{cursor:pointer;padding:12px 0;font-weight:600}
+#mode{margin-top:-8px}
+#recmark:not(:disabled){background:var(--acc);color:#1d1606;font-weight:700}
+#recgo.on{background:var(--stop);color:#fff}
+textarea{width:100%;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink);font:13px/1.4 monospace;padding:8px;margin-bottom:12px}
 label{display:block;margin:10px 0 4px;color:var(--dim);font-size:15px}
 input,select{width:100%;min-height:46px;border-radius:10px;border:1px solid var(--line);background:var(--bg);padding:0 12px;font-size:16px}
 .note{color:var(--dim);font-size:14px}
@@ -50,6 +54,10 @@ input,select{width:100%;min-height:46px;border-radius:10px;border:1px solid var(
   <span class="note" id="gps">GPS: –</span>
 </header>
 <main>
+  <label for="mode" class="note">Opas</label>
+  <select id="mode">
+    <option value="">Automaattinen opas: kertoo lähistön kohteista</option>
+  </select>
   <button id="go">Aloita matka</button>
   <div id="status">Paina nappia, kun lähdet ajamaan.</div>
   <div id="err" role="alert"></div>
@@ -71,6 +79,21 @@ input,select{width:100%;min-height:46px;border-radius:10px;border:1px solid var(
     <p class="note hid" id="listhint">Kosketa kohdetta, niin opas kertoo siitä heti.</p>
     <ul id="list"></ul>
   </section>
+
+  <details id="recpanel">
+    <summary>Tallenna oma reitti</summary>
+    <p class="note">Aja reitti sovellus auki. Paina Merkitse kohta aina, kun ohitat jotain, mistä haluat tarinan. Lopuksi kopioi reitti ja liitä se Claudelle.</p>
+    <div class="row">
+      <button id="recgo" type="button">Aloita tallennus</button>
+      <button id="recmark" type="button" disabled>Merkitse kohta</button>
+    </div>
+    <p id="recinfo" class="note">Ei tallennettua reittiä.</p>
+    <div class="row">
+      <button id="reccopy" type="button">Kopioi reitti</button>
+      <button id="recclear" type="button">Tyhjennä</button>
+    </div>
+    <textarea id="recout" class="hid" readonly rows="5"></textarea>
+  </details>
 
   <details id="settings">
     <summary>Asetukset</summary>
@@ -139,6 +162,7 @@ input,select{width:100%;min-height:46px;border-radius:10px;border:1px solid var(
       <option value="hml-tre">Simuloi ajo Hämeenlinna → Tampere</option>
       <option value="hki-porvoo">Simuloi ajo Helsinki → Porvoo</option>
       <option value="tku-naantali">Simuloi ajo Turku → Naantali</option>
+      <option value="reitti">Simuloi valittu pyöräreitti</option>
     </select>
     <p class="note">Testitilassa auto etenee nopeutetusti, noin 250 m sekunnissa.</p>
     <p><button id="clear" type="button">Tyhjennä kertomusten välimuisti</button></p>
@@ -678,6 +702,7 @@ function onPosition(p) {
   pos = p;
   $("gps").textContent = `GPS: ${p.lat.toFixed(4)}, ${p.lon.toFixed(4)}${p.speed ? " · " + Math.round(p.speed * 3.6) + " km/h" : ""}`;
   if (!running) return;
+  if (route) { routeStep(p); render(); return; }
 
   // kerro lähellä olevista
   const radius = +$("radius").value;
@@ -719,6 +744,7 @@ function onPosition(p) {
 
 let listSig = "";
 function render() {
+  if (route) return renderRoute();
   const ul = $("list");
   if (!pos) { ul.innerHTML = ""; listSig = ""; return; }
   const riverItems = $("topic").value === "historia" ? [] : [...rivers.values()].map(x => ({ x, d: riverDist(pos, x) }));
@@ -760,16 +786,20 @@ const ROUTES = {
   "hki-porvoo": [[60.1699, 24.9384], [60.2290, 25.1300], [60.2950, 25.3900], [60.3480, 25.5700], [60.3932, 25.6650]],
   "tku-naantali": [[60.4518, 22.2666], [60.4650, 22.1800], [60.4680, 22.0250]]
 };
-function startSim(route) {
-  const pts = ROUTES[route].map(([lat, lon]) => ({ lat, lon }));
+function startSim(name) {
+  const pts = name === "reitti" ? route.polku : ROUTES[name].map(([lat, lon]) => ({ lat, lon }));
   let seg = 0, cur = { ...pts[0] };
-  const step = 250;
+  const step = name === "reitti" ? 40 : 250;
   const tick = () => {
     if (seg >= pts.length - 1) { status("Simuloitu matka perillä."); stopSim(); return; }
-    const target = pts[seg + 1], h = bearing(cur, target), left = dist(cur, target);
-    if (left <= step) { cur = { ...target }; seg++; }
-    else cur = project(cur, h, step);
-    onPosition({ ...cur, heading: h, speed: 25 });
+    let move = step, h = 0;
+    while (move > 0 && seg < pts.length - 1) {
+      const target = pts[seg + 1], left = dist(cur, target);
+      h = bearing(cur, target);
+      if (left <= move) { cur = { ...target }; seg++; move -= left; }
+      else { cur = project(cur, h, move); move = 0; }
+    }
+    onPosition({ ...cur, heading: h, speed: name === "reitti" ? 5 : 25 });
   };
   tick();
   simTimer = setInterval(tick, 1000);
@@ -796,10 +826,175 @@ async function keepAwake() {
 }
 document.addEventListener("visibilitychange", () => { if (running && document.visibilityState === "visible") keepAwake(); });
 
+// ---------- oman reitin tallennus ----------
+let rec = store.get("rec", { pisteet: [], merkit: [] });
+let recWatch = null, recLast = null;
+const r5 = v => Math.round(v * 1e5) / 1e5;
+function recLength() {
+  let m = 0;
+  for (let i = 1; i < rec.pisteet.length; i++) m += dist({ lat: rec.pisteet[i - 1][0], lon: rec.pisteet[i - 1][1] }, { lat: rec.pisteet[i][0], lon: rec.pisteet[i][1] });
+  return m;
+}
+function recInfo() {
+  $("recinfo").textContent = rec.pisteet.length
+    ? `Reitti: ${(recLength() / 1000).toFixed(2)} km, ${rec.pisteet.length} pistettä, ${rec.merkit.length} merkittyä kohtaa.${recWatch !== null ? " Tallennus käynnissä." : ""}`
+    : (recWatch !== null ? "Odotetaan tarkkaa sijaintia…" : "Ei tallennettua reittiä.");
+}
+recInfo();
+$("recgo").addEventListener("click", () => {
+  if (recWatch !== null) {
+    navigator.geolocation.clearWatch(recWatch);
+    recWatch = null;
+    $("recgo").textContent = "Jatka tallennusta";
+    $("recgo").classList.remove("on");
+    $("recmark").disabled = true;
+    recInfo();
+    return;
+  }
+  keepAwake();
+  recWatch = navigator.geolocation.watchPosition(g => {
+    const c = g.coords;
+    if (c.accuracy > 35) return;   // epätarkat pisteet pois
+    recLast = { lat: c.latitude, lon: c.longitude };
+    const last = rec.pisteet[rec.pisteet.length - 1];
+    if (!last || dist({ lat: last[0], lon: last[1] }, recLast) >= 15) {
+      rec.pisteet.push([r5(c.latitude), r5(c.longitude)]);
+      store.set("rec", rec);
+    }
+    recInfo();
+  }, e => err(e.code === 1 ? "Sijaintilupa evättiin. Salli sijainti selaimen asetuksista." : "Sijaintia ei saada: " + e.message),
+  { enableHighAccuracy: true, maximumAge: 2000, timeout: 30000 });
+  $("recgo").textContent = "Lopeta tallennus";
+  $("recgo").classList.add("on");
+  $("recmark").disabled = false;
+  recInfo();
+});
+$("recmark").addEventListener("click", () => {
+  if (!recLast) { err("Sijaintia ei vielä ole. Odota hetki."); return; }
+  const n = rec.merkit.length + 1;
+  rec.merkit.push([r5(recLast.lat), r5(recLast.lon), n]);
+  store.set("rec", rec);
+  recInfo();
+  try { speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance("Kohta " + n); u.lang = "fi-FI"; speechSynthesis.speak(u); } catch {}
+});
+$("reccopy").addEventListener("click", async () => {
+  if (!rec.pisteet.length) { err("Ei tallennettua reittiä."); return; }
+  const text = JSON.stringify(rec);
+  const out = $("recout");
+  out.value = text;
+  out.classList.remove("hid");
+  try { await navigator.clipboard.writeText(text); status("Reitti kopioitu. Liitä se Claudelle."); }
+  catch { out.select(); status("Kopioi teksti alla olevasta kentästä."); }
+});
+$("recclear").addEventListener("click", () => {
+  if (recWatch !== null) return err("Lopeta tallennus ensin.");
+  if ($("recclear").dataset.ok !== "1") { $("recclear").dataset.ok = "1"; $("recclear").textContent = "Paina uudelleen: tyhjennä"; setTimeout(() => { $("recclear").dataset.ok = ""; $("recclear").textContent = "Tyhjennä"; }, 4000); return; }
+  rec = { pisteet: [], merkit: [] };
+  store.set("rec", rec);
+  $("recout").classList.add("hid");
+  $("recclear").dataset.ok = "";
+  $("recclear").textContent = "Tyhjennä";
+  $("recgo").textContent = "Aloita tallennus";
+  recInfo();
+});
+
+// ---------- pyöräreitit: valmiit tarinat, jotka etenevät matkan mukana ----------
+let route = null;   // { nimi, polku, cum, tarinat, alku, loppu, ... }
+async function loadRouteList() {
+  try {
+    const r = await fetch("reitit/index.json", { cache: "no-cache" });
+    if (!r.ok) return;
+    for (const it of await r.json()) {
+      const o = document.createElement("option");
+      o.value = it.id;
+      o.textContent = "Pyöräreitti: " + it.nimi;
+      $("mode").append(o);
+    }
+    const saved = store.get("mode", "");
+    if ([...$("mode").options].some(o => o.value === saved)) $("mode").value = saved;
+  } catch {}
+}
+loadRouteList();
+$("mode").addEventListener("change", () => store.set("mode", $("mode").value));
+
+async function loadRoute(id) {
+  const r = await fetch(`reitit/${encodeURIComponent(id)}.json`, { cache: "no-cache" });
+  if (!r.ok) throw new Error("Reitin lataus epäonnistui.");
+  const data = await r.json();
+  const polku = data.polku.map(([lat, lon]) => ({ lat, lon }));
+  const cum = [0];
+  for (let i = 1; i < polku.length; i++) cum.push(cum[i - 1] + dist(polku[i - 1], polku[i]));
+  const along = pt => { let bi = 0, bd = Infinity; polku.forEach((q, i) => { const d = dist(q, pt); if (d < bd) { bd = d; bi = i; } }); return cum[bi]; };
+  const tarinat = data.tarinat.map((t, i) => ({ ...t, lat: t.kohta[0], lon: t.kohta[1], s: along({ lat: t.kohta[0], lon: t.kohta[1] }), sade: t.sade || 60, told: false, id: "r" + i, nimi: t.otsikko, tarina: t.teksti, paikkakunta: "" }))
+    .sort((a, b) => a.s - b.s);
+  return { ...data, id, polku, cum, total: cum[cum.length - 1], tarinat, s: 0, started: false, ended: false };
+}
+// missä kohtaa reittiä ollaan (metreinä alusta); null, jos ollaan reitin ulkopuolella
+function routeProgress(p) {
+  let bi = -1, bd = Infinity;
+  route.polku.forEach((q, i) => {
+    if (route.cum[i] < route.s - 500) return;   // ei hypätä taaksepäin
+    const d = dist(q, p);
+    if (d < bd) { bd = d; bi = i; }
+  });
+  return bd < 80 ? route.cum[bi] : null;
+}
+function routeStep(p) {
+  const s = routeProgress(p);
+  if (s === null) { status("Olet reitin ulkopuolella. Tarinat jatkuvat, kun palaat reitille."); return; }
+  route.s = Math.max(route.s, s);
+  if (!route.started) {
+    route.started = true;
+    if (route.alku) enqueue(route.alku, { nimi: route.nimi, paikkakunta: "", tarina: route.alku });
+  }
+  for (const t of route.tarinat) {
+    if (t.told) continue;
+    const near = dist(p, t) <= t.sade && route.s >= t.s - t.sade - 30;
+    const passed = route.s > t.s && route.s < t.s + 400;   // GPS-katkos: kerrotaan vielä, jos juuri ohitettu
+    if (near || passed) { t.told = true; enqueue(t.teksti, t); }
+  }
+  if (!route.ended && route.s >= route.total - 60) {
+    route.ended = true;
+    if (route.loppu) enqueue(route.loppu, { nimi: "Perillä", paikkakunta: "", tarina: route.loppu });
+  }
+  const next = route.tarinat.find(t => !t.told);
+  status(next ? `Seuraava tarina: ${next.otsikko}, ${Math.max(0, Math.round((next.s - route.s) / 10) * 10)} m` : "Reitin tarinat kerrottu.");
+}
+function renderRoute() {
+  const ul = $("list");
+  const items = route.tarinat;
+  $("listhead").textContent = route.nimi;
+  $("listhint").classList.remove("hid");
+  const label = t => t.told ? "kerrottu · toista" : (t.s - route.s > 0 ? Math.round((t.s - route.s) / 10) * 10 + " m" : "tässä");
+  const sig = "R" + items.map(t => t.id + (t.told ? "+" : "")).join("|") + (lastTold?.id || "");
+  if (sig === listSig) { [...ul.querySelectorAll("small")].forEach((el, n) => el.textContent = label(items[n])); return; }
+  listSig = sig;
+  ul.innerHTML = "";
+  for (const t of items) {
+    const li = document.createElement("li");
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.dataset.key = t.id;
+    if (t.told) btn.className = "done";
+    if (lastTold && lastTold.id === t.id) btn.classList.add("playing");
+    const b = document.createElement("b"); b.textContent = t.otsikko;
+    const sm = document.createElement("small"); sm.textContent = label(t);
+    btn.append(b, sm);
+    li.append(btn);
+    ul.append(li);
+  }
+}
+
 // ---------- napit ----------
-$("go").addEventListener("click", () => {
+$("go").addEventListener("click", async () => {
   if (running) return stop();
-  if ($("src").value === "claude") {
+  route = null;
+  listSig = "";
+  if ($("mode").value) {
+    try { route = await loadRoute($("mode").value); }
+    catch (e) { err(e.message); return; }
+  } else if ($("sim").value === "reitti") { err("Valitse ensin pyöräreitti."); return; }
+  if (!route && $("src").value === "claude") {
     try { getClient(); } catch (e) { err(e.message); $("settings").open = true; $("key").focus(); return; }
   }
   running = true;
@@ -809,7 +1004,9 @@ $("go").addEventListener("click", () => {
   $("go").classList.add("on");
   // iOS: puhe pitää avata käyttäjän painalluksesta
   speechSynthesis.cancel();
-  enqueue("Matkaopas on päällä. Kerron, kun lähestymme kiinnostavia paikkoja.");
+  $("nearest").textContent = route ? "Kerro seuraava tarina" : "Kerro lähin kohde";
+  if (!route) enqueue("Matkaopas on päällä. Kerron, kun lähestymme kiinnostavia paikkoja.");
+  else enqueue(new Promise(r => setTimeout(() => r(""), 300)));   // avaa puheen iOS:llä painalluksesta
   keepAwake();
   lastFetchAt = null;
   status("Haetaan sijaintia…");
@@ -829,6 +1026,7 @@ function stop() {
   wakeLock = null;
   $("go").textContent = "Aloita matka";
   $("go").classList.remove("on");
+  $("nearest").textContent = "Kerro lähin kohde";
   status("Matka pysäytetty.");
 }
 
@@ -957,6 +1155,16 @@ $("list").addEventListener("click", e => {
   const btn = e.target.closest("button[data-key]");
   if (!btn || !pos) return;
   const k = btn.dataset.key;
+  if (route) {
+    const t = route.tarinat.find(o => o.id === k);
+    if (!t) return;
+    interrupt();
+    t.told = true;
+    enqueue(t.teksti, t);
+    listSig = "";
+    render();
+    return;
+  }
   const x = pois.find(o => keyOf(o) === k) || [...rivers.values()].find(r => keyOf(r) === k);
   if (!x) return;
   err("");
@@ -968,6 +1176,12 @@ $("nearest").addEventListener("click", async () => {
   const btn = $("nearest");
   if (btn.disabled) return;
   interrupt();
+  if (route) {
+    const t = route.tarinat.find(o => !o.told);
+    if (t) { t.told = true; enqueue(t.teksti, t); listSig = ""; render(); }
+    else enqueue("Kaikki reitin tarinat on jo kerrottu.");
+    return;
+  }
   btn.disabled = true;
   btn.textContent = "Haetaan lähintä kohdetta…";
   err("");
@@ -1003,7 +1217,7 @@ $("skip").addEventListener("click", () => { skipN++; speechSynthesis.cancel(); }
 $("again").addEventListener("click", () => {
   if (!lastTold) return;
   if (!running) { status("Käynnistä matka ensin."); return; }
-  enqueue(`${lastTold.nimi}. ${lastTold.tarina}`, lastTold);
+  enqueue(lastTold.teksti || `${lastTold.nimi}. ${lastTold.tarina}`, lastTold);
 });
 $("clear").addEventListener("click", () => { pois = []; rivers.clear(); savePois(); lastFetchAt = null; render(); status("Välimuisti tyhjennetty."); });
 </script>
