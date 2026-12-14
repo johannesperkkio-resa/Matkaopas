@@ -83,8 +83,9 @@ input,select{width:100%;min-height:46px;border-radius:10px;border:1px solid var(
   <button id="nearest">Kerro lähin kohde</button>
 
   <div class="row">
-    <button id="skip">Ohita</button>
+    <button id="back" aria-label="Kelaa taaksepäin lause kerrallaan">« Taakse</button>
     <button id="again">Toista</button>
+    <button id="skip">Ohita</button>
   </div>
 
   <section>
@@ -253,15 +254,19 @@ const queue = [];
 let speaking = false;
 let manual = false;   // "Kerro lähin" toimii myös, kun matka ei ole käynnissä
 let skipN = 0;
+let cur = null;        // parhaillaan luettava teksti: { parts, i, at }
+let lastSaid = null;   // viimeksi luettu teksti lauseina, taaksepäin kelausta varten
 function sentences(text) { return text.match(/[^.!?]+[.!?]*\s*/g) || [text]; }
 function say(text) {
   return new Promise(resolve => {
     const parts = sentences(text);
     const mine = skipN;
-    let i = 0;
+    const c = cur = { parts, i: 0, at: 0 };
+    lastSaid = parts;
     const next = () => {
-      if (i >= parts.length || !(running || manual) || mine !== skipN) return resolve();
-      const u = new SpeechSynthesisUtterance(parts[i++].trim());
+      if (c.i >= parts.length || !(running || manual) || mine !== skipN) { if (cur === c) cur = null; return resolve(); }
+      c.at = Date.now();
+      const u = new SpeechSynthesisUtterance(parts[c.i++].trim());
       u.lang = "fi-FI";
       u.rate = +$("rate").value;
       const v = voices.find(v => v.name === $("voice").value) || voices[0];
@@ -1336,6 +1341,21 @@ $("nearest").addEventListener("click", async () => {
 });
 
 $("skip").addEventListener("click", () => { skipN++; speechSynthesis.cancel(); });
+// Taakse: alkaa nykyisen lauseen alusta; jos lause alkoi juuri, mennään edelliseen.
+// Jokainen lisäpainallus vie lauseen kauemmas.
+$("back").addEventListener("click", () => {
+  if (cur) {
+    const now = cur.i - 1;   // lause, jota luetaan nyt
+    cur.i = Math.max(0, Date.now() - cur.at < 2500 ? now - 1 : now);
+    cur.at = Date.now();
+    speechSynthesis.cancel();   // onend/onerror jatkaa kohdasta cur.i
+    return;
+  }
+  if (!lastSaid) return;
+  // tarina on jo loppunut: luetaan sen kaksi viimeistä lausetta uudelleen
+  manual = true;
+  enqueue(lastSaid.slice(-2).join(""));
+});
 $("again").addEventListener("click", () => {
   if (!lastTold) return;
   if (!running) { status("Käynnistä matka ensin."); return; }
