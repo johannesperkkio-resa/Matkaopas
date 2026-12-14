@@ -18,7 +18,7 @@ button,select,input{font:inherit;color:inherit}
 button{border:0;border-radius:14px;cursor:pointer;min-height:48px;padding:0 18px;background:var(--panel)}
 button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
 #go{min-height:34vh;font-size:34px;font-weight:700;background:var(--acc);color:#1d1606;border-radius:24px}
-#go.on{background:var(--stop);color:#fff}
+#go.on{background:var(--stop);color:#fff;min-height:56px;font-size:20px;border-radius:16px}
 #nearest{min-height:64px;font-size:20px;font-weight:700;background:transparent;border:2px solid var(--acc);color:var(--acc)}
 #nearest:disabled{opacity:.6}
 #status{font-size:20px;font-weight:600}
@@ -46,6 +46,14 @@ input,select{width:100%;min-height:46px;border-radius:10px;border:1px solid var(
 #err{color:#ffb4a8;font-size:15px}
 #err:empty{display:none}
 .hid{display:none}
+#mapbox{position:relative;border-radius:18px;overflow:hidden;background:var(--panel)}
+#map{height:46vh;min-height:260px;max-height:520px}
+#recenter{position:absolute;right:10px;bottom:28px;z-index:500;min-height:44px;background:var(--bg);color:var(--acc);border:2px solid var(--acc);font-weight:700;font-size:15px}
+.pin{width:30px;height:30px;border-radius:50%;display:flex;align-items:center;justify-content:center;font:700 14px/1 system-ui,sans-serif;background:#fff;color:#0f1a14;border:3px solid var(--acc);box-shadow:0 1px 4px rgba(0,0,0,.4)}
+.pin.done{background:#d9ddd6;border-color:#8a968c;color:#55625a}
+.pin.next{background:var(--acc)}
+.pin.playing{background:var(--acc);transform:scale(1.25)}
+.leaflet-container{font:13px system-ui,sans-serif}
 </style>
 </head>
 <body>
@@ -61,6 +69,11 @@ input,select{width:100%;min-height:46px;border-radius:10px;border:1px solid var(
   <button id="go">Aloita matka</button>
   <div id="status">Paina nappia, kun lähdet ajamaan.</div>
   <div id="err" role="alert"></div>
+
+  <div id="mapbox" class="hid">
+    <div id="map" aria-label="Kartta: reitti, tarinapisteet ja oma sijainti"></div>
+    <button id="recenter" type="button" class="hid">Seuraa minua</button>
+  </div>
 
   <section id="now" aria-live="polite">
     <h2>Ei vielä kerrottavaa</h2>
@@ -701,6 +714,7 @@ let retryAfter = 0;
 function onPosition(p) {
   pos = p;
   $("gps").textContent = `GPS: ${p.lat.toFixed(4)}, ${p.lon.toFixed(4)}${p.speed ? " · " + Math.round(p.speed * 3.6) + " km/h" : ""}`;
+  mapPosition(p);
   if (!running) return;
   if (route) { routeStep(p); render(); return; }
 
@@ -754,6 +768,10 @@ function render() {
     .filter(o => o.d < 30000 && topicOk(o.x.tyyppi))
     .sort((a, b) => a.x.told - b.x.told || a.d - b.d)
     .slice(0, 8);
+  setPins(items.filter(o => o.x.lat != null).map((o, i) => ({
+    key: keyOf(o.x), lat: o.x.lat, lon: o.x.lon, label: i + 1, title: o.x.nimi,
+    cls: lastTold && keyOf(lastTold) === keyOf(o.x) ? "playing" : o.x.told ? "done" : ""
+  })));
   $("listhead").textContent = items.length ? "Kohteet lähistöllä" : "Tulevat kohteet";
   $("listhint").classList.toggle("hid", !items.length);
   const label = (x, d) => x.told ? "kerrottu · toista" : (x.joki ? "joki · " : x.tyyppi === "maasto" ? "maasto · " : "") + (d / 1000).toFixed(1) + " km";
@@ -815,7 +833,7 @@ function startGps() {
     let speed = Number.isFinite(c.speed) ? c.speed : 0;
     if (heading === null && prev && dist(prev, here) > 30) heading = bearing(prev, here);
     if (!prev || dist(prev, here) > 30) prev = here;
-    onPosition({ ...here, heading, speed });
+    onPosition({ ...here, heading, speed, acc: c.accuracy });
   }, e => {
     err(e.code === 1 ? "Sijaintilupa evättiin. Salli sijainti selaimen asetuksista." : "Sijaintia ei saada: " + e.message);
   }, { enableHighAccuracy: true, maximumAge: 5000, timeout: 30000 });
@@ -898,6 +916,114 @@ $("recclear").addEventListener("click", () => {
   recInfo();
 });
 
+// ---------- kartta (Leaflet + OpenStreetMap, ladataan vasta tarvittaessa) ----------
+const M = { map: null, loading: null, pos: null, acc: null, line: null, done: null, pins: new Map(), follow: true, routeId: null, zoomed: false };
+function loadLeaflet() {
+  if (window.L) return Promise.resolve();
+  if (M.loading) return M.loading;
+  const css = document.createElement("link");
+  css.rel = "stylesheet"; css.href = "https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css";
+  document.head.append(css);
+  M.loading = new Promise((ok, no) => {
+    const sc = document.createElement("script");
+    sc.src = "https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js";
+    sc.onload = ok; sc.onerror = () => { M.loading = null; no(new Error("Kartan lataus epäonnistui.")); };
+    document.head.append(sc);
+  });
+  return M.loading;
+}
+async function ensureMap(center) {
+  $("mapbox").classList.remove("hid");
+  if (M.map) return M.map;
+  try { await loadLeaflet(); } catch { $("mapbox").classList.add("hid"); return null; }
+  if (M.map) return M.map;
+  M.map = L.map("map", { zoomControl: false }).setView(center ? [center.lat, center.lon] : [66.5, 25.73], 14);
+  L.tileLayer("https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png", {
+    subdomains: "abcd", maxZoom: 19,
+    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://carto.com/attributions">CARTO</a>'
+  }).addTo(M.map);
+  M.map.on("dragstart", () => { M.follow = false; $("recenter").classList.remove("hid"); });
+  return M.map;
+}
+$("recenter").addEventListener("click", () => {
+  M.follow = true;
+  $("recenter").classList.add("hid");
+  if (M.pos) M.map.setView(M.pos.getLatLng(), Math.max(M.map.getZoom(), 15));
+});
+function clearPins() { for (const m of M.pins.values()) m.remove(); M.pins.clear(); }
+// pins: [{ key, lat, lon, label, title, cls }]
+function setPins(pins) {
+  if (!M.map) return;
+  const keep = new Set(pins.map(p => p.key));
+  for (const [k, m] of M.pins) if (!keep.has(k)) { m.remove(); M.pins.delete(k); }
+  for (const p of pins) {
+    const html = `<div class="pin ${p.cls}">${p.label}</div>`;
+    let m = M.pins.get(p.key);
+    if (!m) {
+      m = L.marker([p.lat, p.lon], { title: p.title, keyboard: true }).addTo(M.map);
+      m.on("click", () => tapItem(p.key));
+      M.pins.set(p.key, m);
+    }
+    if (m._html !== html) { m._html = html; m.setIcon(L.divIcon({ html, className: "", iconSize: [30, 30], iconAnchor: [15, 15] })); }
+  }
+}
+async function drawRoute(r) {
+  const map = await ensureMap(r.polku[0]);
+  if (!map) return;
+  if (M.routeId !== r.id) {
+    M.line?.remove(); M.done?.remove(); clearPins();
+    const ll = r.polku.map(q => [q.lat, q.lon]);
+    M.line = L.polyline(ll, { color: "#c98a12", weight: 5, opacity: .55, dashArray: "8 8" }).addTo(map);
+    M.done = L.polyline([], { color: "#c98a12", weight: 7, opacity: .95 }).addTo(map);
+    M.routeId = r.id;
+    map.fitBounds(M.line.getBounds(), { padding: [30, 30] });
+    M.zoomed = false;
+  }
+  updateRouteMap(r);
+}
+function updateRouteMap(r) {
+  if (!M.map || M.routeId !== r.id) return;
+  const ll = [];
+  for (let i = 0; i < r.polku.length && r.cum[i] <= r.s; i++) ll.push([r.polku[i].lat, r.polku[i].lon]);
+  M.done.setLatLngs(ll);
+  const next = r.tarinat.find(t => !t.told);
+  setPins(r.tarinat.map((t, i) => ({
+    key: t.id, lat: t.lat, lon: t.lon, label: i + 1, title: t.otsikko,
+    cls: lastTold?.id === t.id ? "playing" : t.told ? "done" : t === next ? "next" : ""
+  })));
+}
+function mapPosition(p) {
+  if (!M.map) return;
+  const ll = [p.lat, p.lon];
+  if (!M.pos) {
+    M.acc = L.circle(ll, { radius: p.acc || 20, color: "#2b7de9", weight: 1, fillOpacity: .12 }).addTo(M.map);
+    M.pos = L.circleMarker(ll, { radius: 8, color: "#fff", weight: 3, fillColor: "#2b7de9", fillOpacity: 1 }).addTo(M.map);
+  } else { M.pos.setLatLng(ll); M.acc.setLatLng(ll).setRadius(p.acc || 20); }
+  M.pos.bringToFront();
+  if (M.follow) {
+    if (!M.zoomed) { M.zoomed = true; M.map.setView(ll, route ? 16 : 13); }
+    else M.map.panTo(ll, { animate: true });
+  }
+}
+function tapItem(k) {
+  if (!pos && !route) return;
+  if (route) {
+    const t = route.tarinat.find(o => o.id === k);
+    if (!t) return;
+    interrupt();
+    t.told = true;
+    enqueue(t.teksti, t);
+    listSig = "";
+    render();
+    return;
+  }
+  const x = pois.find(o => keyOf(o) === k) || [...rivers.values()].find(r => keyOf(r) === k);
+  if (!x || !pos) return;
+  err("");
+  interrupt();
+  tellNow(x, pos, "");
+}
+
 // ---------- pyöräreitit: valmiit tarinat, jotka etenevät matkan mukana ----------
 let route = null;   // { nimi, polku, cum, tarinat, alku, loppu, ... }
 async function loadRouteList() {
@@ -913,9 +1039,16 @@ async function loadRouteList() {
     const saved = store.get("mode", "");
     if ([...$("mode").options].some(o => o.value === saved)) $("mode").value = saved;
   } catch {}
+  previewRoute();
 }
 loadRouteList();
-$("mode").addEventListener("change", () => store.set("mode", $("mode").value));
+async function previewRoute() {
+  if (running) return;
+  const id = $("mode").value;
+  if (!id) { M.line?.remove(); M.done?.remove(); clearPins(); M.routeId = null; if (!pos) $("mapbox").classList.add("hid"); return; }
+  try { await drawRoute(await loadRoute(id)); } catch {}
+}
+$("mode").addEventListener("change", () => { store.set("mode", $("mode").value); previewRoute(); });
 
 async function loadRoute(id) {
   const r = await fetch(`reitit/${encodeURIComponent(id)}.json`, { cache: "no-cache" });
@@ -961,6 +1094,7 @@ function routeStep(p) {
   status(next ? `Seuraava tarina: ${next.otsikko}, ${Math.max(0, Math.round((next.s - route.s) / 10) * 10)} m` : "Reitin tarinat kerrottu.");
 }
 function renderRoute() {
+  updateRouteMap(route);
   const ul = $("list");
   const items = route.tarinat;
   $("listhead").textContent = route.nimi;
@@ -999,6 +1133,9 @@ $("go").addEventListener("click", async () => {
   }
   running = true;
   toldAbout.clear();
+  M.follow = true; M.zoomed = false; $("recenter").classList.add("hid");
+  if (route) drawRoute(route);
+  else { M.line?.remove(); M.done?.remove(); clearPins(); M.routeId = null; ensureMap(pos); }
   err("");
   $("go").textContent = "Lopeta";
   $("go").classList.add("on");
@@ -1153,23 +1290,8 @@ function tellNow(x, p, lead) {
 
 $("list").addEventListener("click", e => {
   const btn = e.target.closest("button[data-key]");
-  if (!btn || !pos) return;
-  const k = btn.dataset.key;
-  if (route) {
-    const t = route.tarinat.find(o => o.id === k);
-    if (!t) return;
-    interrupt();
-    t.told = true;
-    enqueue(t.teksti, t);
-    listSig = "";
-    render();
-    return;
-  }
-  const x = pois.find(o => keyOf(o) === k) || [...rivers.values()].find(r => keyOf(r) === k);
-  if (!x) return;
-  err("");
-  interrupt();
-  tellNow(x, pos, "");
+  if (!btn || (!pos && !route)) return;
+  tapItem(btn.dataset.key);
 });
 
 $("nearest").addEventListener("click", async () => {
