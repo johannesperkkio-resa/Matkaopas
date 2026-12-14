@@ -1,0 +1,265 @@
+{
+ "nimi": "Pöykkölä – keskusta",
+ "kuvaus": "Työmatka Lapin metsämuseolta keskustan jokirantaan, noin 3,6 km.",
+ "alku": "Hyvää huomenta ja tervetuloa työmatkalle! Lähdemme liikkeelle Lapin metsämuseon kulmilta. Museo kertoo ajasta, jolloin Lapin rikkaus kasvoi metsässä ja kulki jokia pitkin. Talvella savotoilla kaadettiin puut käsin, ja hevoset vetivät tukit jokien rannoille odottamaan kevättä. Kun jäät lähtivät, alkoi uitto. Edessä on vajaat neljä kilometriä, ja kerron matkalla, miten metsätyömiehistä, sodasta ja yhdestä arkkitehdista tuli tämän kaupungin tarina.",
+ "loppu": "Perillä! Angry Birds -puisto on saanut nimensä Rovion vuonna 2009 julkaisemasta pelistä, josta tuli yksi maailman ladatuimmista mobiilipeleistä. Suomalainen vihainen lintu ja kaupunki, joka nousi tuhkasta uudelleen, ovat oikeastaan aika sopiva pari. Hyvää työpäivää!",
+ "polku": [
+  [
+   66.478119,
+   25.755536
+  ],
+  [
+   66.478468,
+   25.753849
+  ],
+  [
+   66.478718,
+   25.751044
+  ],
+  [
+   66.478942,
+   25.746914
+  ],
+  [
+   66.47897,
+   25.745171
+  ],
+  [
+   66.479075,
+   25.744974
+  ],
+  [
+   66.479065,
+   25.744293
+  ],
+  [
+   66.479411,
+   25.744064
+  ],
+  [
+   66.480157,
+   25.743942
+  ],
+  [
+   66.481021,
+   25.743964
+  ],
+  [
+   66.48117,
+   25.744026
+  ],
+  [
+   66.481304,
+   25.744155
+  ],
+  [
+   66.481471,
+   25.744449
+  ],
+  [
+   66.481504,
+   25.744678
+  ],
+  [
+   66.481679,
+   25.744786
+  ],
+  [
+   66.482152,
+   25.745334
+  ],
+  [
+   66.482849,
+   25.746032
+  ],
+  [
+   66.483559,
+   25.747097
+  ],
+  [
+   66.48413,
+   25.74834
+  ],
+  [
+   66.484503,
+   25.749023
+  ],
+  [
+   66.484958,
+   25.749574
+  ],
+  [
+   66.486606,
+   25.751059
+  ],
+  [
+   66.487251,
+   25.750774
+  ],
+  [
+   66.487431,
+   25.750761
+  ],
+  [
+   66.48753,
+   25.750974
+  ],
+  [
+   66.488091,
+   25.753019
+  ],
+  [
+   66.488487,
+   25.753608
+  ],
+  [
+   66.489497,
+   25.754738
+  ],
+  [
+   66.489622,
+   25.75428
+  ],
+  [
+   66.489636,
+   25.753886
+  ],
+  [
+   66.489916,
+   25.752484
+  ],
+  [
+   66.490116,
+   25.752171
+  ],
+  [
+   66.492927,
+   25.75071
+  ],
+  [
+   66.493052,
+   25.750587
+  ],
+  [
+   66.493185,
+   25.750255
+  ],
+  [
+   66.49508,
+   25.742926
+  ],
+  [
+   66.495247,
+   25.7425
+  ],
+  [
+   66.495334,
+   25.74257
+  ],
+  [
+   66.495865,
+   25.743503
+  ],
+  [
+   66.49604,
+   25.743634
+  ],
+  [
+   66.496253,
+   25.740912
+  ],
+  [
+   66.495653,
+   25.733429
+  ],
+  [
+   66.495617,
+   25.733214
+  ],
+  [
+   66.495568,
+   25.733203
+  ],
+  [
+   66.495539,
+   25.734013
+  ],
+  [
+   66.496316,
+   25.733827
+  ],
+  [
+   66.496654,
+   25.733832
+  ],
+  [
+   66.498002,
+   25.734866
+  ]
+ ],
+ "tarinat": [
+  {
+   "kohta": [
+    66.47897,
+    25.745171
+   ],
+   "sade": 60,
+   "otsikko": "Savotat ja jätkät",
+   "teksti": "Savotoilla eli metsätyömailla raatoivat tukkilaiset, joita kutsuttiin jätkiksi. He asuivat talvet ahtaissa hirsikämpissä, söivät suolakalaa ja leipää ja kaatoivat puut sahalla ja kirveellä. Illalla nuotiolla saatettiin polttaa jätkänkynttilää: pystyyn pantu pölkky halkaistaan ristiin, ja tuli palaa sen raossa tuntikausia. Samasta kynttilästä on saanut nimensä Rovaniemen tunnetuin silta, Jätkänkynttilä. Sen pylväiden huipulla palaa pimeällä liekkiä muistuttava valo, tukkilaisten muistoksi."
+  },
+  {
+   "kohta": [
+    66.482849,
+    25.746032
+   ],
+   "sade": 60,
+   "otsikko": "Kaupunki, joka paloi",
+   "teksti": "Syksyllä 1944 Rovaniemi tyhjeni. Asukkaat evakuoitiin Ruotsiin ja Pohjanmaalle, kun Suomi ryhtyi ajamaan saksalaisia joukkoja pois Lapista. Lokakuussa vetäytyvät saksalaiset sytyttivät kaupungin tuleen. Noin yhdeksän rakennusta kymmenestä tuhoutui. Kun rovaniemeläiset palasivat, kotien paikalla seisoi raunioita ja yksinäisiä savupiippuja. Siksi tässä kaupungissa on niin vähän vanhoja taloja. Melkein kaikki, mitä näet ympärilläsi, on rakennettu sodan jälkeen, tyhjästä."
+  },
+  {
+   "kohta": [
+    66.486606,
+    25.751059
+   ],
+   "sade": 60,
+   "otsikko": "Ounasvaara",
+   "teksti": "Katse itään. Siellä kohoaa Ounasvaara, Rovaniemen oma vuori, noin kaksisataa metriä merenpinnasta. Sen rinteillä hiihdetään, lasketellaan ja hypätään mäkeä, ja siellä on kisattu kansainvälisissä hiihtokilpailuissa. Sana vaara on luultavasti lainattu saamesta, jossa várri tarkoittaa vuorta. Etelän vieras saattaa kutsua sitä mäeksi, mutta rovaniemeläiselle se on vuori. Ja kun polkee sen päälle, on vaikea väittää vastaan."
+  },
+  {
+   "kohta": [
+    66.489497,
+    25.754738
+   ],
+   "sade": 60,
+   "otsikko": "Kahden joen kaupunki",
+   "teksti": "Rovaniemi syntyi kahden joen kohtaamispaikkaan. Kemijoki on Suomen pisin joki, noin viisisataaviisikymmentä kilometriä, ja kaupungin kohdalla siihen yhtyy pohjoisesta virtaava Ounasjoki. Joet olivat vuosisatoja Lapin maantie: niitä pitkin kulkivat kauppiaat, papit, verottajat ja tukit. Kemijoella uitettiin puuta aina vuoteen 1991 asti. Ounasjoki taas on suojeltu laissa voimalaitosrakentamiselta, joten sen vesi virtaa yhä vapaana, kuten satoja vuosia sitten."
+  },
+  {
+   "kohta": [
+    66.493052,
+    25.750587
+   ],
+   "sade": 60,
+   "otsikko": "Napapiiri karkaa",
+   "teksti": "Tiesitkö, että poljet vain muutaman kilometrin päässä napapiiristä? Se kulkee noin kahdeksan kilometriä keskustasta pohjoiseen, Joulupukin Pajakylän kohdalla. Napapiirin pohjoispuolella aurinko jää keskitalvella ainakin yhdeksi päiväksi kokonaan horisontin alle, ja keskikesällä se paistaa läpi yön. Napapiiri ei kuitenkaan pysy paikallaan. Maapallon akselin hitaan heilahtelun vuoksi se siirtyy vuosittain noin viisitoista metriä pohjoiseen. Napapiiri siis pakenee hiljalleen, mutta sinun työmatkasi pysyy onneksi saman mittaisena."
+  },
+  {
+   "kohta": [
+    66.495865,
+    25.743503
+   ],
+   "sade": 60,
+   "otsikko": "Poron sarvet",
+   "teksti": "Nyt tullaan keskustaan, ja tässä on tarina yhdestä arkkitehdista. Kun Rovaniemi oli poltettu, Alvar Aalto laati vuonna 1945 kaupungille jälleenrakennuksen yleissuunnitelman. Sitä kutsutaan poronsarvikaavaksi, koska pääkadut haarautuvat keskustasta kuin poron sarvet. Myöhemmin Aalto suunnitteli Rovaniemelle myös kirjaston, teatteritalo Lappian ja kaupungintalon, jotka muodostavat yhdessä Aalto-keskuksen. Kartalta katsottuna tämä kaupunki on siis poro, ja sinä poljet parhaillaan sen sarvissa."
+  },
+  {
+   "kohta": [
+    66.495539,
+    25.734013
+   ],
+   "sade": 60,
+   "otsikko": "Valon vuodenkierto",
+   "teksti": "Rovaniemi on niin lähellä napapiiriä, että valo vaihtelee täällä rajusti. Joulukuun pimeimpinä päivinä aurinko käy taivaalla vain pari tuntia, ja keskipäivälläkin se viipyy aivan horisontin rajalla. Kesäkuussa taas aurinko ei kesäyönä painu kokonaan mailleen, koska ilmakehä taittaa sen valoa. Talvella pimeyttä valaisevat lumi ja revontulet, kesällä yötön yö. Kahta samanlaista työmatkaa täällä ei siis ole, vaikka reitti olisi joka päivä sama."
+  }
+ ]
+}
